@@ -14,7 +14,7 @@
 
 系统或自定义规则使用 `REQUEST_BODY`、POST 表单参数等请求体变量时，打开通用设置中的“读取请求体”。MicroApp 会写入 `SecRequestBodyAccess On`；全局配置提供默认值，域名配置可覆盖。此开关默认关闭，开启会让网关读取请求体，可能增加内存占用。仅添加 phase 2 `SecRule` 不会自动启用请求体读取。更新前端后，需重新保存对应配置才会改写已下发的 WasmPlugin。
 
-宿主通过 `window.$wujie.props` 提供 `configScope`、`domain`、`namespace`、`ingressName`、`k8sproxy`、`panelProxy`、`handles.toStoreInstall` 和 `refreshPluginConfig()`。MicroApp 在浏览器内校验、继承、编译策略，通过宿主 `k8sproxy` 以当前用户权限直接读写 WasmPlugin JSON（Kubernetes YAML 资源）。保存时保留 `metadata.resourceVersion`，并发修改由 Kubernetes 拒绝。域名配置还需能读取相应 Ingress。自定义 SecRule 由前端检查格式和 ID，完整语法仍由网关加载时检验。防护日志检查 `default` 下是否已安装 `metrics-traffic` AppGroup；未安装时可从应用市场跳转安装。已安装时经面板通用 Service 代理访问 `default/metrics-traffic:8080` 的 `/api/v1/traffic/waf-logs`，查询 metrics-traffic 保存于 VictoriaLogs 的最近一小时拦截记录。
+宿主通过 `window.$wujie.props` 提供 `configScope`、`domain`、`namespace`、`ingressName`、`k8sproxy`、`panelProxy`、`handles.toStoreInstall` 和 `refreshPluginConfig()`。MicroApp 在浏览器内校验、继承、编译策略，通过宿主 `k8sproxy` 以当前用户权限直接读写 WasmPlugin JSON（Kubernetes YAML 资源）。保存时保留 `metadata.resourceVersion`，并发修改由 Kubernetes 拒绝。域名配置还需能读取相应 Ingress。自定义 SecRule 由前端检查格式和 ID，完整语法仍由网关加载时检验。防护日志检查 `default` 下是否已安装 `metrics-traffic` AppGroup；未安装时可从应用市场跳转安装。已安装时经面板通用 Service 代理访问 `default/metrics-traffic:8080` 的 `/api/v1/traffic/waf-logs`，查询 metrics-traffic 保存于 VictoriaLogs 的拦截记录。防护日志分为按域名、路径和状态码聚合的攻击事件，以及可展开、分页查看的攻击日志；支持时间、域名、路径、状态码筛选和手动开启的 30 秒自动刷新。
 
 ## 本地联调
 

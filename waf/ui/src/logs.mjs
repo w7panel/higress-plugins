@@ -24,11 +24,23 @@ export async function openTrafficInstall(props) {
   await props.handles.toStoreInstall(url)
 }
 
-export async function fetchWafLogs(props, domain) {
+export async function fetchWafLogs(props, domain, { view = 'events', page = 1, range = [], status = '', keyword = '' } = {}) {
   if (typeof props.panelProxy !== 'function') throw new Error('当前面板未提供监控查询代理接口')
-  const query = domain ? `?domain=${encodeURIComponent(domain)}` : ''
-  const response = await props.panelProxy(`namespaces/default/services/metrics-traffic:8080/proxy/api/v1/traffic/waf-logs${query}`)
+  const query = new URLSearchParams({ view, page: String(page), pageSize: '20' })
+  if (domain) query.set('domain', domain)
+  if (status) query.set('status', status)
+  if (keyword) query.set('keyword', keyword)
+  if (range.length === 2 && range[0] && range[1]) {
+    const start = new Date(String(range[0]).replace(' ', 'T'))
+    const end = new Date(String(range[1]).replace(' ', 'T'))
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start >= end) throw new Error('请选择有效的时间范围')
+    query.set('start', start.toISOString())
+    query.set('end', end.toISOString())
+  }
+  const response = await props.panelProxy(`namespaces/default/services/metrics-traffic:8080/proxy/api/v1/traffic/waf-logs?${query}`)
   const payload = await response.json().catch(() => null)
   if (!response.ok) throw new Error(payload?.msg || `读取防护日志失败（${response.status}）`)
-  return (payload?.data || []).map((row, index) => ({ ...row, key: `${row.time}-${index}` }))
+  const data = payload?.data
+  if (!Array.isArray(data?.list)) throw new Error('防护日志响应格式无效')
+  return { list: data.list.map((row, index) => ({ ...row, key: `${view}-${page}-${index}` })), hasMore: !!data.hasMore }
 }

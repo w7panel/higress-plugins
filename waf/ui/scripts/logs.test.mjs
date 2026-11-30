@@ -30,15 +30,21 @@ test('missing traffic plugin opens its market install page', async () => {
   } finally { globalThis.fetch = originalFetch }
 })
 
-test('WAF log query is scoped to the current domain', async () => {
+test('WAF views pass filters and pagination to metrics-traffic', async () => {
   const calls = []
   const props = { panelProxy: async path => {
     calls.push(path)
-    return { ok: true, json: async () => ({ data: [{ time: '2026-11-20T00:00:00Z', path: '/blocked' }] }) }
+    return { ok: true, json: async () => ({ data: { list: [{ time: '2026-11-20T00:00:00Z', path: '/blocked' }], hasMore: true } }) }
   } }
-  const rows = await fetchWafLogs(props, 'example.com')
-  assert.equal(calls[0], 'namespaces/default/services/metrics-traffic:8080/proxy/api/v1/traffic/waf-logs?domain=example.com')
-  assert.equal(rows[0].key, '2026-11-20T00:00:00Z-0')
-  await fetchWafLogs(props, '')
-  assert.equal(calls[1], 'namespaces/default/services/metrics-traffic:8080/proxy/api/v1/traffic/waf-logs')
+  const result = await fetchWafLogs(props, 'example.com', { view: 'events', page: 2, status: '403', keyword: 'blocked', range: ['2026-11-20 00:00:00', '2026-11-20 01:00:00'] })
+  const url = new URL(calls[0], 'http://example.test/')
+  assert.equal(url.searchParams.get('domain'), 'example.com')
+  assert.equal(url.searchParams.get('view'), 'events')
+  assert.equal(url.searchParams.get('page'), '2')
+  assert.equal(url.searchParams.get('status'), '403')
+  assert.equal(url.searchParams.get('keyword'), 'blocked')
+  assert.ok(url.searchParams.get('start'))
+  assert.equal(result.hasMore, true)
+  assert.equal(result.list[0].key, 'events-2-0')
+  await assert.rejects(fetchWafLogs(props, '', { range: ['bad', 'date'] }), /有效的时间范围/)
 })
