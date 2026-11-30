@@ -1,6 +1,14 @@
 const trafficApps = '/apis/w7panel.w7.com/v1alpha1/namespaces/default/appgroups'
 const trafficId = value => String(value || '').trim().toLowerCase().replaceAll('_', '-') === 'metrics-traffic'
 
+export function formatLogTime(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return value
+  const pad = number => String(number).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
 export async function trafficInstalled(props) {
   if (typeof props.k8sproxy !== 'function') throw new Error('当前面板未提供 Kubernetes 代理接口')
   const response = await props.k8sproxy(trafficApps)
@@ -42,5 +50,5 @@ export async function fetchWafLogs(props, domain, { view = 'events', page = 1, r
   if (!response.ok) throw new Error(payload?.msg || `读取防护日志失败（${response.status}）`)
   const data = payload?.data
   if (!Array.isArray(data?.list)) throw new Error('防护日志响应格式无效')
-  return { list: data.list.map((row, index) => ({ ...row, key: `${view}-${page}-${index}` })), hasMore: !!data.hasMore }
+  return { list: data.list.map((row, index) => ({ ...row, time: formatLogTime(row.time), key: `${view}-${page}-${index}` })), hasMore: !!data.hasMore }
 }

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fetchWafLogs, openTrafficInstall, trafficInstalled } from '../src/logs.mjs'
+import { fetchWafLogs, formatLogTime, openTrafficInstall, trafficInstalled } from '../src/logs.mjs'
+
+test('WAF log time uses local date and second precision', () => {
+  assert.equal(formatLogTime('2026-11-30T16:29:20'), '2026-11-30 16:29:20')
+  assert.match(formatLogTime('2026-11-30T08:29:20Z'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+  assert.equal(formatLogTime(null), '—')
+})
 
 test('traffic plugin presence follows the installed AppGroups', async () => {
   const path = '/apis/w7panel.w7.com/v1alpha1/namespaces/default/appgroups'
@@ -46,5 +52,8 @@ test('WAF views pass filters and pagination to metrics-traffic', async () => {
   assert.ok(url.searchParams.get('start'))
   assert.equal(result.hasMore, true)
   assert.equal(result.list[0].key, 'events-2-0')
+  assert.match(result.list[0].time, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+  const rawLogs = await fetchWafLogs(props, 'example.com', { view: 'logs' })
+  assert.equal(rawLogs.list[0].time, result.list[0].time)
   await assert.rejects(fetchWafLogs(props, '', { range: ['bad', 'date'] }), /有效的时间范围/)
 })
