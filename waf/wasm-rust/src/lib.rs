@@ -113,6 +113,27 @@ fn packet_summary(first: &str, headers: &[(String, String)], allowed: &[&str]) -
     )
 }
 
+fn event_rule_id(tx: &Transaction) -> i32 {
+    tx.matched_rules()
+        .iter()
+        .find(|matched| {
+            (matched.disruptive_action != Some("pass")
+                || tx.interruption().is_some()
+                || tx.would_be_interruption().is_some())
+                && (matched.rule_id() >= 1_000_000
+                    || matched.severity().is_some() && matched.rule_id() >= 900000)
+                && ![949110, 959100].contains(&matched.rule_id())
+        })
+        .map_or_else(
+            || {
+                tx.interruption()
+                    .or(tx.would_be_interruption())
+                    .map_or(0, |item| item.rule_id)
+            },
+            |matched| matched.rule_id(),
+        )
+}
+
 impl Stream {
     fn inspects_request_body(&self) -> bool {
         self.tx
@@ -238,23 +259,7 @@ impl Context for Stream {
             }
             let interruption = tx.interruption();
             let would_be_interruption = tx.would_be_interruption();
-            let rule_id = tx
-                .matched_rules()
-                .iter()
-                .find(|matched| {
-                    matched.disruptive_action != Some("pass")
-                        && (matched.rule_id() >= 1_000_000
-                            || !matched.message().is_empty() && matched.rule_id() >= 900000)
-                        && ![949110, 959100].contains(&matched.rule_id())
-                })
-                .map_or_else(
-                    || {
-                        interruption
-                            .or(would_be_interruption)
-                            .map_or(0, |item| item.rule_id)
-                    },
-                    |matched| matched.rule_id(),
-                );
+            let rule_id = event_rule_id(tx);
             if (rule_id != 0 || interruption.is_some() || would_be_interruption.is_some())
                 && !self.route_namespace.is_empty()
                 && !self.authority.is_empty()
@@ -484,6 +489,24 @@ mod event_tests {
             .matched_rules()
             .iter()
             .any(|matched| matched.rule_id() == 932260));
+        assert_eq!(super::event_rule_id(&tx), 932260);
+    }
+
+    #[test]
+    fn pass_only_rule_does_not_create_protection_event() {
+        let mut parser = coraza::seclang::Parser::new();
+        parser
+            .from_string("SecRuleEngine DetectionOnly\nSecRule REQUEST_URI \"@streq /safe\" \"id:1000001,phase:1,pass,msg:'safe'\"")
+            .unwrap();
+        let waf = parser.into_waf().unwrap();
+        let mut tx = waf.new_transaction();
+        tx.process_uri(b"/safe", "GET", "HTTP/2.0");
+        tx.process_request_headers();
+        assert!(tx
+            .matched_rules()
+            .iter()
+            .any(|matched| matched.rule_id() == 1000001));
+        assert_eq!(super::event_rule_id(&tx), 0);
     }
 
     #[test]
