@@ -4,6 +4,7 @@ import { validateCustomRules } from './rules.mjs'
 const pluginPath = '/apis/extensions.higress.io/v1alpha1/namespaces/higress-system/wasmplugins/w7panel-pluginwaf'
 export const SUPPLEMENTAL_CATEGORY = 'OTHER'
 const files = new Set(catalog.files.map(file => file.name.replace(/\.conf$/, '')))
+const defaultCategories = Object.fromEntries(catalog.files.filter(file => file.section !== '通用规则').map(file => [file.name.replace(/\.conf$/, ''), false]))
 const detectionIds = new Set(catalog.rules.filter(rule => !rule.internal && rule.message).map(rule => rule.id))
 const uiCatalog = {
   ...catalog,
@@ -39,7 +40,7 @@ function globalPolicy(plugin) {
     paranoiaLevel: config.paranoiaLevel || 1,
     requestBodyAccess: config.requestBodyAccess === true,
     responseBodyAccess: config.responseBodyAccess === true,
-    categories: { [SUPPLEMENTAL_CATEGORY]: false, ...config.categories },
+    categories: { [SUPPLEMENTAL_CATEGORY]: false, ...defaultCategories, ...config.categories },
     ruleStates: { ...config.ruleStates },
     supplementalRules: (config.supplementalRules || []).map(rule => ({ id: rule.id, name: rule.name, rule: rule.rule })),
     customRules: config.customRules || [],
@@ -80,7 +81,7 @@ export function compile(global, domain) {
   for (const rule of customRules) if (supplementalIds.has(rule.id)) throw new Error(`规则 ID ${rule.id} 重复`)
   const own = domain?.enabled ? domain : null
   const mode = own?.protectionMode || global.protectionMode
-  const categories = own?.categories || global.categories
+  const categories = { [SUPPLEMENTAL_CATEGORY]: false, ...defaultCategories, ...global.categories, ...own?.categories }
   const ruleStates = own?.ruleStates || global.ruleStates
   return {
     useCRS: true, categories, ruleStates,

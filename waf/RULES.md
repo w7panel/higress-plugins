@@ -2,10 +2,10 @@
 
 自维护 Wasm 固定内置 OWASP CRS v4.30.0（上游提交 `e03a4f6dabc7a30ebd8c52c97d28a154f590a48f`）。`ui/system-rules.json` 从内嵌的 conf 生成，包含 627 个规则 ID 和 21 个可选择的检测文件；`ui/rule-names.zh.json` 为对应的中文名称映射。运行 `python3 ui/scripts/generate_catalog.py --check` 验证文件、规则 ID 和名称一致。
 
-逐条中文防护名称及 PL 对照见 [CRS 规则名称整理](CRS-RULE-CATALOG.md)。
+逐条中文防护名称、PL、过滤类型及规则性质见 [CRS 规则目录](CRS-RULE-CATALOG.md)。
 
-系统规则界面按 conf 类别折叠显示检测规则，默认开启，可在全局或域名下逐条覆盖开关。关闭单条规则时，服务端生成 `SecRuleRemoveById <ID>`；仅允许清单中的检测规则 ID。关闭某一类别时，服务端从 `ruleFiles` 中移除该 conf，Wasm 不编译其中的检测规则。CRS 初始化、异常评分和阻断评估文件始终加载。全局可以选择 PL1–PL4 和 `SecRuleEngine On`、`DetectionOnly`、`Off`；域名只能继承这些全局设置。
+系统规则界面按通用规则、业务规则、补充规则分段，再按 conf 类别折叠显示检测规则。通用规则默认开启，业务规则和补充规则默认关闭；已保存的显式开关优先。域名可逐条覆盖开关。关闭单条规则时，服务端生成 `SecRuleRemoveById <ID>`；仅允许清单中的检测规则 ID。关闭某一类别时，服务端不编译其中的检测规则。CRS 初始化、异常评分和阻断评估文件始终加载。全局与域名都可设置 PL1–PL4、防护模式和请求体、响应体开关；关闭域名防护会清理其独立配置并跟随全局。
 
-自定义规则仅在全局创建，ID 从 1000000 起。域名可禁用或恢复继承的全局规则，也可覆盖 CRS 总开关、conf 类别与请求体检查开关。保存时服务端再次校验文件名、ID 和 Coraza 语法。旧版策略不迁移；新增的单条规则开关仅按新策略重新编译。
+补充规则仅在全局创建，ID 从 1000000 起；域名通过类别和规则 ID 开关控制。误报处理规则从防护日志为域名创建，保存在 `customRules`。域名也可覆盖 conf 类别与请求体检查开关。前端检查规则 ID 与格式，完整语法由网关加载时检验。旧版策略不迁移。
 
 CRS 来源：[OWASP Core Rule Set v4.30.0](https://github.com/coreruleset/coreruleset/tree/v4.30.0)。

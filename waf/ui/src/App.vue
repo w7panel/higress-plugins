@@ -39,14 +39,18 @@
 
     <a-tabs v-model:active-key="tab">
       <a-tab-pane key="system" title="系统规则">
-        <a-table :columns="categoryColumns" :data="categories" row-key="name" :pagination="false" :expandable="{}">
-          <template #enabled="{ record }"><a-switch :model-value="categoryEnabled(record.name)" :disabled="!active.enabled" @change="value => setCategory(record.name, value)" /></template>
-          <template #expand-row="{ record }">
-            <a-table :columns="ruleColumns" :data="categoryRules(record.name)" row-key="id" :pagination="false">
-              <template #enabled="{ record: rule }"><a-switch :model-value="ruleEnabled(rule.id)" :disabled="!active.enabled || !categoryEnabled(record.name)" @change="value => setRule(rule.id, value)" /></template>
-            </a-table>
-          </template>
-        </a-table>
+        <section v-for="section in sections" :key="section" class="rule-section">
+          <h3>{{ section }}</h3>
+          <a-table :columns="categoryColumns" :data="categories.filter(item => item.section === section)" row-key="name" :pagination="false" :expandable="{}">
+            <template #enabled="{ record }"><a-switch :model-value="categoryEnabled(record.name)" :disabled="!active.enabled" @change="value => setCategory(record.name, value)" /></template>
+            <template #expand-row="{ record }">
+              <a-table :columns="ruleColumns" :data="categoryRules(record.name)" row-key="id" :pagination="false">
+                <template #ruleName="{ record: rule }"><span>{{ rule.nameZh }}</span><a-tag v-if="rule.filterTypes?.includes('含请求体')" class="filter-tag" size="small">含请求体</a-tag><a-tag v-if="rule.filterTypes?.includes('含响应体')" class="filter-tag" size="small">含响应体</a-tag></template>
+                <template #enabled="{ record: rule }"><a-switch :model-value="ruleEnabled(rule.id)" :disabled="!active.enabled || !categoryEnabled(record.name)" @change="value => setRule(rule.id, value)" /></template>
+              </a-table>
+            </template>
+          </a-table>
+        </section>
       </a-tab-pane>
       <a-tab-pane key="supplemental" title="补充规则">
         <a-button v-if="scope === 'global'" :disabled="!!draft" @click="startDraft">添加规则</a-button>
@@ -96,7 +100,7 @@
               <a-table :columns="logColumns" :data="logs" row-key="key" :loading="loadingLogs" :pagination="false" :expandable="{}">
                 <template #request="{ record }"><div>{{ record.domain }}{{ record.path }}</div><small>{{ record.method || '—' }}　{{ record.status || '—' }}</small></template>
                 <template #action="{ record }"><a-link @click="openDetail(record)">误报处理</a-link></template>
-                <template #expand-row="{ record }">请求方法：{{ record.method || '—' }}　时间：{{ record.time }}　域名：{{ record.domain }}　路径：{{ record.path }}　状态码：{{ record.status }}</template>
+                <template #expand-row="{ record }"><div>请求方法：{{ record.method || '—' }}　时间：{{ record.time }}　域名：{{ record.domain }}　路径：{{ record.path }}　状态码：{{ record.status }}</div><p>请求报文</p><pre>{{ record.requestRaw || '未采集' }}</pre><p>响应报文</p><pre>{{ record.responseRaw || '未采集' }}</pre></template>
               </a-table>
             </a-tab-pane>
           </a-tabs>
@@ -130,11 +134,11 @@ const empty = () => ({ enabled: false, protectionMode: 'custom', paranoiaLevel: 
 export default {
   data() {
     return {
-      scope: 'global', domain: '', tab: 'system', global: empty(), own: empty(), systemRules: [], baseCategories: [],
+      scope: 'global', domain: '', tab: 'system', global: empty(), own: empty(), systemRules: [], baseCategories: [], sections: ['通用规则', '业务规则', '补充规则'],
       draft: null, detail: null, detailVisible: false, logs: [], saving: false, loadingLogs: false, checkingMetrics: false, hasMetrics: false, metricsError: '',
       logView: 'events', logPage: 1, logHasMore: false, logRange: [], logDomain: '', logPath: '', logStatus: '', autoRefresh: false, logTimer: null, logRequest: 0,
       categoryColumns: [{ title: '防护类别', dataIndex: 'titleZh' }, { title: '状态', slotName: 'enabled', width: 130 }],
-      ruleColumns: [{ title: 'ID', dataIndex: 'id', width: 110 }, { title: '防护名称', dataIndex: 'nameZh' }, { title: '状态', slotName: 'enabled', width: 130 }],
+      ruleColumns: [{ title: 'ID', dataIndex: 'id', width: 110 }, { title: '防护名称', slotName: 'ruleName' }, { title: '严格程度', dataIndex: 'paranoiaLevel', render: ({ record }) => record.paranoiaLevel ? `PL${record.paranoiaLevel}` : '默认', width: 100 }, { title: '状态', slotName: 'enabled', width: 130 }],
       supplementalColumns: [{ title: '规则 ID', dataIndex: 'id', width: 120 }, { title: '规则名称', dataIndex: 'name' }, { title: 'SecRule', slotName: 'rule' }, { title: '操作', slotName: 'action', width: 130 }],
       exceptionColumns: [{ title: '规则 ID', dataIndex: 'id', width: 110 }, { title: '处理方式', dataIndex: 'name' }, { title: '规则内容', dataIndex: 'rule' }, { title: '启用', slotName: 'enabled', width: 90 }, { title: '操作', slotName: 'action', width: 90 }],
       logColumns: [{ title: '源 IP', dataIndex: 'sourceIp' }, { title: '请求信息', slotName: 'request' }, { title: '拦截规则', dataIndex: 'ruleId' }, { title: '拦截次数', dataIndex: 'count' }, { title: '拦截动作', dataIndex: 'action', render: ({ record }) => record.action === 'block' ? '拦截' : '观察' }, { title: '开始时间', dataIndex: 'time' }, { title: '操作', slotName: 'action' }],
@@ -146,7 +150,7 @@ export default {
     followingGlobal() { return this.scope === 'rule' && !this.own.enabled },
     effective() { return this.followingGlobal ? this.global : this.active },
     canHandleDetail() { return Number.isSafeInteger(Number(this.detail?.ruleId)) && (this.systemRules.some(rule => rule.id === Number(this.detail.ruleId)) || this.global.supplementalRules.some(rule => rule.id === Number(this.detail.ruleId))) },
-    categories() { return [...this.baseCategories, { name: SUPPLEMENTAL_CATEGORY, titleZh: '补充防护' }] },
+    categories() { return [...this.baseCategories, { name: SUPPLEMENTAL_CATEGORY, titleZh: '补充防护', section: '补充规则' }] },
     enabledRuleCount() {
       if (!this.effective.enabled) return 0
       return this.systemRules.filter(rule => this.categoryEnabled(rule.file) && this.ruleEnabled(rule.id)).length +
@@ -168,7 +172,7 @@ export default {
       }
       this.active.enabled = value
     },
-    categoryEnabled(name) { return (this.scope === 'rule' && this.own.enabled && Object.hasOwn(this.own.categories, name) ? this.own.categories[name] : this.global.categories[name]) ?? (name !== SUPPLEMENTAL_CATEGORY) },
+    categoryEnabled(name) { return (this.scope === 'rule' && this.own.enabled && Object.hasOwn(this.own.categories, name) ? this.own.categories[name] : this.global.categories[name]) ?? this.baseCategories.find(item => item.name === name)?.section === '通用规则' },
     setCategory(name, value) { this.active.categories[name] = value },
     categoryRules(name) { return name === SUPPLEMENTAL_CATEGORY ? this.global.supplementalRules.map(rule => ({ ...rule, nameZh: rule.name })) : this.systemRules.filter(rule => rule.file === name) },
     ruleEnabled(id) { return (this.scope === 'rule' && this.own.enabled && Object.hasOwn(this.own.ruleStates, id) ? this.own.ruleStates[id] : this.global.ruleStates[id]) !== false },
@@ -295,6 +299,10 @@ body { margin: 0; color: #1d2129; font-family: -apple-system, BlinkMacSystemFont
 .setting-row small { display: block; color: #86909c; margin-top: 3px; }
 .filters { display: flex; flex-wrap: wrap; gap: 12px 24px; }
 .summary { display: flex; flex-wrap: wrap; gap: 8px 18px; padding-top: 14px; }
+.rule-section { margin-top: 20px; }
+.rule-section + .rule-section { border-top: 1px solid #e5e6eb; padding-top: 12px; }
+.rule-section h3 { margin: 0 0 12px; font-size: 15px; }
+.filter-tag { margin-left: 8px; }
 .on { color: rgb(var(--success-6)); }.off { color: rgb(var(--danger-6)); }
 .draft { display: grid; gap: 12px; max-width: 800px; padding: 16px 0; }
 .draft .arco-input-number, .draft .arco-input-wrapper { max-width: 280px; }

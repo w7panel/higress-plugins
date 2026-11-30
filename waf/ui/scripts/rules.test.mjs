@@ -13,6 +13,12 @@ test('CRS catalog files match generated rule inventory', () => {
   const files = new Set(catalog.files.map(item => item.name))
   const visibleRules = catalog.rules.filter(item => !item.internal && item.message)
   assert.equal(new Set(visibleRules.map(item => item.nameZh)).size, visibleRules.length)
+  assert.deepEqual(new Set(catalog.files.map(file => file.section)), new Set(['通用规则', '业务规则', '补充规则']))
+  assert.deepEqual(visibleRules.find(item => item.id === 932170).filterTypes, ['请求元信息'])
+  assert.deepEqual(visibleRules.find(item => item.id === 932171).filterTypes, ['请求元信息', '含请求体'])
+  assert.deepEqual(visibleRules.find(item => item.id === 950100).filterTypes, ['响应元信息'])
+  assert.deepEqual(visibleRules.find(item => item.id === 951110).filterTypes, ['含响应体'])
+  assert.match(visibleRules.find(item => item.id === 944120).nameZh, /CVE-2015-4852$/)
   for (const rule of visibleRules) {
     assert.ok(files.has(rule.file))
     assert.doesNotMatch(rule.nameZh, /（规则 \d+/)

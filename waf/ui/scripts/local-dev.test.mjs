@@ -8,6 +8,18 @@ const base = () => ({
   categories: { OTHER: false }, ruleStates: {}, supplementalRules: [], customRules: [],
 })
 
+test('rule sections default safely and explicit switches win in flat config', () => {
+  const global = base()
+  const defaults = compile(global)
+  assert.equal(defaults.categories['REQUEST-933-APPLICATION-ATTACK-PHP'], false)
+  assert.equal(defaults.categories['RESPONSE-950-DATA-LEAKAGES'], false)
+  assert.equal(defaults.categories['REQUEST-920-PROTOCOL-ENFORCEMENT'], undefined)
+  global.categories['REQUEST-933-APPLICATION-ATTACK-PHP'] = true
+  assert.equal(compile(global).categories['REQUEST-933-APPLICATION-ATTACK-PHP'], true)
+  const domain = { ...base(), categories: { 'REQUEST-933-APPLICATION-ATTACK-PHP': false } }
+  assert.equal(compile(global, domain).categories['REQUEST-933-APPLICATION-ATTACK-PHP'], false)
+})
+
 function mock(initial) {
   let plugin = structuredClone(initial)
   const props = {
