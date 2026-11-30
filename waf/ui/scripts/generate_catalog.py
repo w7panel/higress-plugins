@@ -21,7 +21,7 @@ GROUPS = {
     956: 'Ruby 信息泄露',
 }
 CORE = {901, 905, 949, 999, 959, 980}
-BUSINESS = {933, 942, 944}
+BUSINESS = {933, 942, 944, 951, 952, 953, 954, 956}
 ID = re.compile(r'(?i)\bid\s*:\s*(\d+)')
 MSG = re.compile(r'(?i)\bmsg\s*:\s*[\'\"]([^\'\"]+)[\'\"]')
 PL = re.compile(r'paranoia-level/([1-4])')
@@ -113,8 +113,8 @@ def main():
             row['filterTypes'] = filter_types(target)
         row['nameZh'] = name
     files = [{'name': name, 'titleZh': GROUPS[int(name.split('-', 2)[1])],
-              'section': '补充规则' if name.startswith('RESPONSE-') else
-                         '业务规则' if int(name.split('-', 2)[1]) in BUSINESS else '通用规则'}
+              'section': '业务规则' if int(name.split('-', 2)[1]) in BUSINESS else
+                         '补充规则' if name.startswith('RESPONSE-') else '通用规则'}
              for name in sorted({row['file'] for row in rules if not row['internal']})]
     output = json.dumps({'crsVersion': VERSION, 'files': files, 'rules': rules}, ensure_ascii=False, indent=2) + '\n'
     if args.check:

@@ -14,6 +14,9 @@ test('CRS catalog files match generated rule inventory', () => {
   const visibleRules = catalog.rules.filter(item => !item.internal && item.message)
   assert.equal(new Set(visibleRules.map(item => item.nameZh)).size, visibleRules.length)
   assert.deepEqual(new Set(catalog.files.map(file => file.section)), new Set(['通用规则', '业务规则', '补充规则']))
+  assert.deepEqual(catalog.files.filter(file => file.section === '补充规则').map(file => file.name), [
+    'RESPONSE-950-DATA-LEAKAGES.conf', 'RESPONSE-955-WEB-SHELLS.conf',
+  ])
   assert.deepEqual(visibleRules.find(item => item.id === 932170).filterTypes, ['请求元信息'])
   assert.deepEqual(visibleRules.find(item => item.id === 932171).filterTypes, ['请求元信息', '含请求体'])
   assert.deepEqual(visibleRules.find(item => item.id === 950100).filterTypes, ['响应元信息'])

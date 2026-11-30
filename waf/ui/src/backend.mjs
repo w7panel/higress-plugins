@@ -40,7 +40,7 @@ function globalPolicy(plugin) {
     paranoiaLevel: config.paranoiaLevel || 1,
     requestBodyAccess: config.requestBodyAccess === true,
     responseBodyAccess: config.responseBodyAccess === true,
-    categories: { [SUPPLEMENTAL_CATEGORY]: false, ...defaultCategories, ...config.categories },
+    categories: { [SUPPLEMENTAL_CATEGORY]: false, ...defaultCategories, ...(config.ruleGroupVersion === 1 ? config.categories : {}) },
     ruleStates: { ...config.ruleStates },
     supplementalRules: (config.supplementalRules || []).map(rule => ({ id: rule.id, name: rule.name, rule: rule.rule })),
     customRules: config.customRules || [],
@@ -55,7 +55,7 @@ function domainPolicy(config, enabled, global) {
     paranoiaLevel: source.paranoiaLevel ?? global.paranoiaLevel,
     requestBodyAccess: source.requestBodyAccess ?? global.requestBodyAccess,
     responseBodyAccess: source.responseBodyAccess ?? global.responseBodyAccess,
-    categories: { ...source.categories },
+    categories: { ...(source.ruleGroupVersion === 1 ? source.categories : {}) },
     ruleStates: { ...source.ruleStates },
     customRules: source.customRules || [],
   }
@@ -84,7 +84,7 @@ export function compile(global, domain) {
   const categories = { [SUPPLEMENTAL_CATEGORY]: false, ...defaultCategories, ...global.categories, ...own?.categories }
   const ruleStates = own?.ruleStates || global.ruleStates
   return {
-    useCRS: true, categories, ruleStates,
+    useCRS: true, ruleGroupVersion: 1, categories, ruleStates,
     supplementalRules: supplemental.map(rule => ({ ...rule, enabled: categories[SUPPLEMENTAL_CATEGORY] === true && ruleStates[rule.id] !== false })),
     customRules: customRules.map(rule => ({ ...rule, enabled: rule.enabled !== false })),
     requestBodyAccess: own?.requestBodyAccess ?? global.requestBodyAccess,

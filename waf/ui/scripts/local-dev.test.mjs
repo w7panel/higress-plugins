@@ -20,6 +20,21 @@ test('rule sections default safely and explicit switches win in flat config', ()
   assert.equal(compile(global, domain).categories['REQUEST-933-APPLICATION-ATTACK-PHP'], false)
 })
 
+test('old all-on categories reset, then new category choices persist', async () => {
+  const old = compile(base())
+  delete old.ruleGroupVersion
+  old.categories['REQUEST-933-APPLICATION-ATTACK-PHP'] = true
+  old.categories['RESPONSE-950-DATA-LEAKAGES'] = true
+  const env = mock({ spec: { defaultConfigDisable: false, defaultConfig: old, matchRules: [] } })
+  const loaded = await loadWafConfig(env.props)
+  assert.equal(loaded.global.categories['REQUEST-933-APPLICATION-ATTACK-PHP'], false)
+  assert.equal(loaded.global.categories['RESPONSE-950-DATA-LEAKAGES'], false)
+  loaded.global.categories['REQUEST-933-APPLICATION-ATTACK-PHP'] = true
+  await saveWafConfig(env.props, loaded.global)
+  assert.equal(env.plugin.spec.defaultConfig.ruleGroupVersion, 1)
+  assert.equal((await loadWafConfig(env.props)).global.categories['REQUEST-933-APPLICATION-ATTACK-PHP'], true)
+})
+
 function mock(initial) {
   let plugin = structuredClone(initial)
   const props = {

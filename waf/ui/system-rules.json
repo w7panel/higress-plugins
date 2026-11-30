@@ -79,22 +79,22 @@
     {
       "name": "RESPONSE-951-DATA-LEAKAGES-SQL.conf",
       "titleZh": "SQL 信息泄露",
-      "section": "补充规则"
+      "section": "业务规则"
     },
     {
       "name": "RESPONSE-952-DATA-LEAKAGES-JAVA.conf",
       "titleZh": "Java 信息泄露",
-      "section": "补充规则"
+      "section": "业务规则"
     },
     {
       "name": "RESPONSE-953-DATA-LEAKAGES-PHP.conf",
       "titleZh": "PHP 信息泄露",
-      "section": "补充规则"
+      "section": "业务规则"
     },
     {
       "name": "RESPONSE-954-DATA-LEAKAGES-IIS.conf",
       "titleZh": "IIS 信息泄露",
-      "section": "补充规则"
+      "section": "业务规则"
     },
     {
       "name": "RESPONSE-955-WEB-SHELLS.conf",
@@ -104,7 +104,7 @@
     {
       "name": "RESPONSE-956-DATA-LEAKAGES-RUBY.conf",
       "titleZh": "Ruby 信息泄露",
-      "section": "补充规则"
+      "section": "业务规则"
     }
   ],
   "rules": [
