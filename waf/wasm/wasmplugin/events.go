@@ -83,6 +83,6 @@ func logWafEvent(ctx wrapper.HttpContext, tx ctypes.Transaction) {
 		"request_raw": get("wafRequestRaw"), "response_raw": responseRaw,
 	}
 	if payload, err := json.Marshal(event); err == nil {
-		proxywasm.LogInfof("WAF_EVENT_JSON:%s", payload)
+		proxywasm.LogWarnf("WAF_EVENT_JSON:%s", payload)
 	}
 }

@@ -242,7 +242,7 @@ impl Context for Stream {
                     "status_code": status, "request_raw": self.request_raw,
                     "response_raw": if self.response_raw.is_empty() { format!("HTTP/2.0 {status}") } else { self.response_raw.clone() },
                 });
-                hostcalls::log(LogLevel::Info, &format!("WAF_EVENT_JSON:{event}")).ok();
+                hostcalls::log(LogLevel::Warn, &format!("WAF_EVENT_JSON:{event}")).ok();
             }
         }
         true
