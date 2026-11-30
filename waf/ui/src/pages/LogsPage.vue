@@ -28,14 +28,14 @@
         <a-tab-pane key="logs" title="攻击日志">
           <a-table :columns="model.logColumns" :data="model.logs" row-key="key" :loading="model.loadingLogs" :pagination="false">
             <template #request="{ record }"><div>域名：{{ record.domain || '—' }}　路径：{{ record.path || '—' }}</div><small>请求方法：{{ record.method || '—' }}　状态码：{{ record.status || '—' }}</small></template>
-            <template #action="{ record }"><a-link @click="model.openDetail(record, $event)">误报处理</a-link></template>
+            <template #action="{ record }"><a-link @click="model.openDetail(record)">误报处理</a-link></template>
           </a-table>
         </a-tab-pane>
       </a-tabs>
       <div class="log-pagination"><a-button :disabled="model.logPage <= 1 || model.loadingLogs" @click="model.changeLogPage(-1)">上一页</a-button><span>第 {{ model.logPage }} 页</span><a-button :disabled="!model.logHasMore || model.loadingLogs" @click="model.changeLogPage(1)">下一页</a-button></div>
     </template>
   </section>
-  <a-modal v-model:visible="model.detailVisible" title="误报处理" :footer="false" :top="model.detailTop" width="760px">
+  <a-modal v-model:visible="model.detailVisible" title="误报处理" :footer="false" width="760px" :render-to-body="!!hostDrawer" :popup-container="hostDrawer || undefined">
     <template v-if="model.detail">
       <p>来源 IP：{{ model.detail.sourceIp || '未采集' }} <a-link :disabled="!model.canHandleDetail || !model.detail.sourceIp" @click="model.addException('ip')">按来源 IP 加白</a-link></p>
       <p>请求地址：{{ model.detail.domain }}{{ model.detail.path }} <a-link :disabled="!model.canHandleDetail || !model.detail.path" @click="model.addException('path')">按路径加白</a-link></p>
@@ -47,5 +47,10 @@
 </template>
 
 <script>
-export default { props: { model: { type: Object, required: true } } }
+export default {
+  props: { model: { type: Object, required: true } },
+  computed: {
+    hostDrawer() { return window.$wujie?.shadowRoot?.host?.closest('.arco-drawer-container') || null },
+  },
+}
 </script>

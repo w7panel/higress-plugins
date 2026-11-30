@@ -21,7 +21,7 @@ GROUPS = {
     956: 'Ruby 信息泄露',
 }
 CORE = {901, 905, 949, 999, 959, 980}
-BUSINESS = {933, 942, 944, 951, 952, 953, 954, 956}
+BUSINESS = {933, 942, 944, 950, 951, 952, 953, 954, 955, 956}
 ID = re.compile(r'(?i)\bid\s*:\s*(\d+)')
 MSG = re.compile(r'(?i)\bmsg\s*:\s*[\'\"]([^\'\"]+)[\'\"]')
 PL = re.compile(r'paranoia-level/([1-4])')

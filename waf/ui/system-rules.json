@@ -74,7 +74,7 @@
     {
       "name": "RESPONSE-950-DATA-LEAKAGES.conf",
       "titleZh": "响应数据泄露",
-      "section": "补充规则"
+      "section": "业务规则"
     },
     {
       "name": "RESPONSE-951-DATA-LEAKAGES-SQL.conf",
@@ -99,7 +99,7 @@
     {
       "name": "RESPONSE-955-WEB-SHELLS.conf",
       "titleZh": "Web Shell",
-      "section": "补充规则"
+      "section": "业务规则"
     },
     {
       "name": "RESPONSE-956-DATA-LEAKAGES-RUBY.conf",

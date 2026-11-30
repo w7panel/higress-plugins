@@ -23,7 +23,7 @@ export default {
   data() {
     return {
       scope: 'global', domain: '', page: 'protection', global: empty(), own: empty(), confirmFollowVisible: false, systemRules: [], baseCategories: [], sections: ['通用规则', '业务规则', '补充规则'],
-      draft: null, detail: null, detailVisible: false, detailTop: 100, logs: [], saving: false, loadingLogs: false, checkingMetrics: false, hasMetrics: false, metricsError: '',
+      draft: null, detail: null, detailVisible: false, logs: [], saving: false, loadingLogs: false, checkingMetrics: false, hasMetrics: false, metricsError: '',
       logView: 'events', logPage: 1, logHasMore: false, logRange: [], logPickingStart: '', logDomain: '', logPath: '', logStatus: '', refreshInterval: 0, logTimer: null, logRequest: 0,
       categoryColumns: [{ title: '防护名称', dataIndex: 'titleZh' }, { title: '严格程度', render: () => '-', width: 100 }, { title: '状态', slotName: 'categoryEnabled', width: 130 }],
       ruleColumns: [{ width: 48 }, { slotName: 'ruleName' }, { dataIndex: 'paranoiaLevel', render: ({ record }) => record.paranoiaLevel ? `PL${record.paranoiaLevel}` : '-', width: 100 }, { slotName: 'ruleEnabled', width: 130 }],
@@ -169,10 +169,8 @@ export default {
       finally { if (request === this.logRequest) this.loadingLogs = false }
     },
     async installTraffic() { try { await openTrafficInstall(props()) } catch (error) { this.$message.error(error.message) } },
-    openDetail(row, event) {
+    openDetail(row) {
       this.detail = row
-      // Wujie 页面可能由宿主滚动，弹窗的 fixed 顶部需要跟随当前点击位置。
-      this.detailTop = Math.max(16, event.currentTarget.getBoundingClientRect().top - 120)
       this.detailVisible = true
     },
     async targetProps() {
