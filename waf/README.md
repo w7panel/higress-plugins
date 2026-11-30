@@ -7,7 +7,7 @@
 - Wasm 源码和固定版本 CRS 在 `wasm/`；CRS 上游提交 `e03a4f6dabc7a30ebd8c52c97d28a154f590a48f`，原许可证保留于 `wasm/CRS-LICENSE`。Higress 原插件代码许可证见 `wasm/HIGRESS-LICENSE`。
 - `python3 ui/scripts/generate_catalog.py --check` 核对 627 条规则、21 个检测 conf 的清单与中文名称映射；映射缺 ID、缺中文名称、重复 ID 或清单过期时失败。中文名称按 CRS 检测消息逐条整理，原始英文 `message` 保留供逐条核对；界面按通用规则、业务规则、补充规则分段，再按 conf 折叠显示检测规则，可逐条开关。规则名称后仅展示“含请求体”“含响应体”标签。
 - 全局与域名配置使用扁平字段，不再写入嵌套 `policy` 或 `overrides`。防护开关开启后可选择拦截、观察、维护模式及 PL1–PL4；请求头和响应头始终检查，请求体与响应体检查可单独开启。域名关闭防护开关会删除其 Ingress 对应的 WAF 配置，随后执行全局策略。通用规则默认开启，业务规则和补充规则默认关闭；显式开关优先。全局的补充规则写入 `supplementalRules`，在系统规则的“补充防护”类别逐条控制；误报处理规则写入 `customRules`，只能从防护日志创建。规则 ID 从 1000000 起。
-- `VERSION=0.1.0-crs4.30.0-verified make build-image` 构建 `ccr.ccs.tencentyun.com/afan-public/w7panel-waf:<版本>`；`make push-image` 推送。构建固定使用 Higress Go 1.24.4、Coraza 3.3.3、`no_fs_access` 标签和 `https://goproxy.cn,direct` 模块镜像。`make build-rust-image` 使用 mise Rust 1.99.1 构建实验版 `ccr.ccs.tencentyun.com/afan-public/w7panel-wafrust:<版本>`，`make push-rust-image` 推送；先按 `wasm-rust/README.md` 安装 Rust WASM target。`make build-helm` 生成默认停用的 WasmPlugin Chart。新资源默认 PL1、On，旧策略不迁移。升级已有 Helm release 前，先核对 Chart 中包含的全部资源。
+- `VERSION=<版本> make build-image` 默认使用 mise Rust 1.99.1 构建 `ccr.ccs.tencentyun.com/afan-public/w7panel-waf:<版本>`；`make push-image` 推送，`build-rust-image` 和 `push-rust-image` 是同一入口。先按 `wasm-rust/README.md` 安装 Rust WASM target。需要构建 Go 对照版时显式运行 `make build-go-image` 或 `make push-go-image`，使用 Higress Go 1.24.4、Coraza 3.3.3、`no_fs_access` 标签和 `https://goproxy.cn,direct` 模块镜像。`make build-helm` 生成默认停用、默认引用 Rust 镜像的 WasmPlugin Chart。新资源默认 PL1、On，旧策略不迁移。升级已有 Helm release 前，先核对 Chart 中包含的全部资源。
 - 发布顺序：先构建并推送 Wasm，备份原 WasmPlugin YAML，保持 `defaultConfigDisable: true` 与 `matchRules: []` 切换 OCI 地址和清空旧配置；再发布 WAF 前端，最后发布移除旧 WAF 路由的面板。仅在受控测试窗口启用规则，资源或请求异常时立即回滚，结束后恢复原配置。
 
 维护模式对请求返回 503 和维护页面；观察模式只记录命中，不拦截。域名规则开启时使用自己的配置；关闭时清理对应 Ingress 的独立配置并使用全局配置。
@@ -51,6 +51,8 @@ Wasm 曾在 `main.go` 注册 `coraza-wasilibs` 的 RX、PM、SQLi、XSS 算子�
 
 218 上的 Rust 攻击样本逐条筛查证实 238 条请求规则由目标规则拦截，另有 28 条返回 200、5 条返回与目标规则无关的 400；详细覆盖范围和原始 CSV 见 [Rust 攻击样本报告](wasm-rust/benchmarks/README.md#218-rust-攻击特征请求2026-11-27)。2026-11-27 已将 218 的现有 `w7panel-pluginwaf` WasmPlugin 镜像切为 Rust `rust-0.1.3-crs4.30.0-131b885`，保留原配置；正常、攻击和超限请求探针通过。独立测试插件 `w7panel-wafrust` 仍在 218。
 
+2026-11-30 修复 Rust 观察模式的大响应截断：未检查响应体时不再缓存正文；检查响应体时边转发边收集最多 1 MiB 供规则检测，响应正文完整转发。218 的 `prov.fan.b2.sz.w7.com` 在 `DetectionOnly`、`responseBodyAccess: true` 下，修复前请求 95,786 字节 JS 返回 HTTP/2 200 但正文为 0，网关记录 `response_payload_too_large`；切换到 `rust-0.1.5-crs4.30.0-observe-fix` 后返回完整 95,786 字节，与 HTTP/1.1 内容一致。WasmPlugin 只改了镜像地址。
+
 ### Registry 鉴权参数误报（2026-11-27）
 
 218 上请求 `GET https://zpk.fan.b2.sz.w7.com/zpk/v2/registry/auth?scope=repository%3Aapp%2Fr_tet1%3Apull&service=docker-registry` 返回 403；将 `service` 改为 `test` 返回 200。Gateway 访问日志的 `response_code_details` 为 `via_wasm::higress-system.w7panel-pluginwaf`，且无上游地址，确认由 WAF 拦截。用 218 当前配置及同版本 Rust/CRS 4.30.0 离线重放后，PL1 规则 **932260**（`REQUEST-932-APPLICATION-ATTACK-RCE.conf`，直接执行 Unix 命令检测）在 `ARGS:service=docker-registry` 中匹配 `docker-`，随后 **949110** 因入站异常分达到阈值返回 403。这是正常业务参数的误报；去掉 `service` 或改为 `test` 时未命中 932260。
@@ -71,7 +73,7 @@ npm run dev
 
 在 `waf/` 运行 `make ui` 构建并生成 `ui/dist/frontend.zip`。域名入口只查询当前域名的日志；日志保留时间由 VictoriaLogs 配置决定。
 
-设置环境变量 `VERSION=1.0.0` 和 `ZPK_IDC_PASSWORD` 后，运行 `make full` 构建、推送 Go 与 Rust Wasm 镜像和前端 ZPK，并打包 Helm Chart。先切换插件前端并验证直接读写 WasmPlugin，再发布移除旧 `/waf/config` 路由的面板版本。该命令不自动升级集群中的 Helm release。
+设置环境变量 `VERSION=1.0.0` 和 `ZPK_IDC_PASSWORD` 后，运行 `make full` 构建、推送 Rust Wasm 镜像和前端 ZPK，并打包 Helm Chart。先切换插件前端并验证直接读写 WasmPlugin，再发布移除旧 `/waf/config` 路由的面板版本。该命令不自动升级集群中的 Helm release。
 
 ## 系统规则 ID 与来源
 

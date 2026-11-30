@@ -1,6 +1,8 @@
-# Rust WAF WASM 内存实验
+# Rust WAF WASM
 
-这是独立的对照插件，不接入 WAF Chart；`make full` 会将它作为独立镜像推送。它使用 `coraza-rs` 的固定提交、同一个 `waf/wasm/wasmplugin/rules/` CRS 目录和现有 WAF JSON 配置。上游 Rust 引擎与 Go Coraza 的规则语义不能视为完全等价。
+这是 WAF 的默认后端；`make full` 将其推送到 `w7panel-waf` 镜像仓库，WAF Chart 默认引用 Rust 镜像。它使用 `coraza-rs` 的固定提交、同一个 `waf/wasm/wasmplugin/rules/` CRS 目录和现有 WAF JSON 配置。上游 Rust 引擎与 Go Coraza 的规则语义不能视为完全等价。
+
+观察模式始终转发完整响应体；开启响应体检查时，规则最多检查前 1 MiB。拦截模式仍使用响应体缓冲，超过网关缓冲上限的响应需要单独验证。
 
 ```sh
 mise install rust@1.99.1
