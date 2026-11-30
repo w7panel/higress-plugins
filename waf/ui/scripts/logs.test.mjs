@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fetchWafLogs, formatLogTime, openTrafficInstall, trafficInstalled } from '../src/logs.mjs'
+import { fetchWafLogs, formatDuration, formatLogTime, openTrafficInstall, trafficInstalled } from '../src/logs.mjs'
 
 test('WAF log time uses local date and second precision', () => {
   assert.equal(formatLogTime('2026-11-30T16:29:20'), '2026-11-30 16:29:20')
   assert.match(formatLogTime('2026-11-30T08:29:20Z'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
   assert.equal(formatLogTime(null), '—')
+})
+
+test('WAF event duration has a one minute minimum', () => {
+  assert.equal(formatDuration('2026-11-30T08:00:00Z', '2026-11-30T08:00:00Z'), '1分钟')
+  assert.equal(formatDuration('2026-11-30T08:00:00Z', '2026-11-30T09:01:00Z'), '1小时1分钟')
+  assert.equal(formatDuration('', ''), '—')
 })
 
 test('traffic plugin presence follows the installed AppGroups', async () => {
@@ -40,7 +46,7 @@ test('WAF views pass filters and pagination to metrics-traffic', async () => {
   const calls = []
   const props = { panelProxy: async path => {
     calls.push(path)
-    return { ok: true, json: async () => ({ data: { list: [{ time: '2026-11-20T00:00:00Z', path: '/blocked' }], hasMore: true } }) }
+    return { ok: true, json: async () => ({ data: { list: [{ time: '2026-11-20T00:00:00Z', startTime: '2026-11-19T23:58:00Z', path: '/blocked/', ruleIds: ['942100', '932260'] }], hasMore: true } }) }
   } }
   const result = await fetchWafLogs(props, 'example.com', { view: 'events', page: 2, status: '403', keyword: 'blocked', range: ['2026-11-20 00:00:00', '2026-11-20 01:00:00'] })
   const url = new URL(calls[0], 'http://example.test/')
@@ -53,6 +59,9 @@ test('WAF views pass filters and pagination to metrics-traffic', async () => {
   assert.equal(result.hasMore, true)
   assert.equal(result.list[0].key, 'events-2-0')
   assert.match(result.list[0].time, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+  assert.match(result.list[0].startTime, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+  assert.equal(result.list[0].duration, '2分钟')
+  assert.deepEqual(result.list[0].ruleIds, ['942100', '932260'])
   const rawLogs = await fetchWafLogs(props, 'example.com', { view: 'logs' })
   assert.equal(rawLogs.list[0].time, result.list[0].time)
   await assert.rejects(fetchWafLogs(props, '', { range: ['bad', 'date'] }), /有效的时间范围/)

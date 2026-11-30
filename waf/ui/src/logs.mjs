@@ -9,6 +9,14 @@ export function formatLogTime(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
+export function formatDuration(start, end) {
+  const minutes = Math.max(1, Math.ceil((new Date(end) - new Date(start)) / 60000))
+  if (!Number.isFinite(minutes)) return '—'
+  if (minutes < 60) return `${minutes}分钟`
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}小时${minutes % 60 ? `${minutes % 60}分钟` : ''}`
+  return `${Math.floor(minutes / 1440)}天${minutes % 1440 >= 60 ? `${Math.floor(minutes % 1440 / 60)}小时` : ''}`
+}
+
 export async function trafficInstalled(props) {
   if (typeof props.k8sproxy !== 'function') throw new Error('当前面板未提供 Kubernetes 代理接口')
   const response = await props.k8sproxy(trafficApps)
@@ -50,5 +58,5 @@ export async function fetchWafLogs(props, domain, { view = 'events', page = 1, r
   if (!response.ok) throw new Error(payload?.msg || `读取防护日志失败（${response.status}）`)
   const data = payload?.data
   if (!Array.isArray(data?.list)) throw new Error('防护日志响应格式无效')
-  return { list: data.list.map((row, index) => ({ ...row, time: formatLogTime(row.time), key: `${view}-${page}-${index}` })), hasMore: !!data.hasMore }
+  return { list: data.list.map((row, index) => ({ ...row, time: formatLogTime(row.time), ...(view === 'events' ? { startTime: formatLogTime(row.startTime), duration: formatDuration(row.startTime, row.time) } : {}), key: `${view}-${page}-${index}` })), hasMore: !!data.hasMore }
 }
