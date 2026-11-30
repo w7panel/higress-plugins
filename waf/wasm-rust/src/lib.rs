@@ -1,6 +1,6 @@
 mod config;
 
-use std::rc::Rc;
+use std::{net::SocketAddr, rc::Rc};
 
 use coraza::{
     transaction::{Interruption, Transaction},
@@ -57,6 +57,14 @@ impl RootContext for Root {
             response_done: false,
             request_memory_limit: 0,
             protocol: "HTTP/2.0".to_owned(),
+            route_namespace: String::new(),
+            authority: String::new(),
+            path: String::new(),
+            method: String::new(),
+            source_ip: String::new(),
+            request_raw: String::new(),
+            response_raw: String::new(),
+            status: 0,
         }))
     }
 }
@@ -69,6 +77,38 @@ struct Stream {
     response_done: bool,
     request_memory_limit: usize,
     protocol: String,
+    route_namespace: String,
+    authority: String,
+    path: String,
+    method: String,
+    source_ip: String,
+    request_raw: String,
+    response_raw: String,
+    status: u16,
+}
+
+fn packet_summary(first: &str, headers: &[(String, String)], allowed: &[&str]) -> String {
+    let mut lines = vec![first.replace(['\r', '\n'], " ")];
+    for (name, value) in headers {
+        if allowed
+            .iter()
+            .any(|allowed| name.eq_ignore_ascii_case(allowed))
+        {
+            lines.push(format!(
+                "{}: {}",
+                name.to_ascii_lowercase(),
+                value
+                    .replace(['\r', '\n'], " ")
+                    .chars()
+                    .take(256)
+                    .collect::<String>()
+            ));
+        }
+    }
+    format!(
+        "{}\n\n[报文体未采集]",
+        lines.join("\n").chars().take(2048).collect::<String>()
+    )
 }
 
 impl Stream {
@@ -87,6 +127,17 @@ impl Stream {
 
     fn verdict(interruption: Option<Interruption>) -> Action {
         if let Some(item) = interruption {
+            if item.rule_id == 10000 {
+                let body = b"<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><title>Site maintenance</title><body><h1>Site maintenance</h1><p>Please visit later.</p></body></html>";
+                if let Err(error) = hostcalls::send_http_response(
+                    503,
+                    vec![("content-type", "text/html; charset=utf-8")],
+                    Some(body),
+                ) {
+                    hostcalls::log(LogLevel::Error, &format!("waf-rust reply: {error:?}")).ok();
+                }
+                return Action::Pause;
+            }
             return Self::refuse(if item.status == 0 {
                 403
             } else {
@@ -159,6 +210,40 @@ impl Context for Stream {
             if let Err(error) = tx.finish() {
                 hostcalls::log(LogLevel::Error, &format!("waf-rust finish: {error}")).ok();
             }
+            let interruption = tx.interruption();
+            let rule_id = tx
+                .matched_rules()
+                .iter()
+                .find(|matched| {
+                    matched.disruptive_action != Some("pass")
+                        && (matched.rule_id() >= 1_000_000
+                            || !matched.message().is_empty() && matched.rule_id() >= 900000)
+                        && ![949110, 959100].contains(&matched.rule_id())
+                })
+                .map_or_else(
+                    || interruption.map_or(0, |item| item.rule_id),
+                    |matched| matched.rule_id(),
+                );
+            if (rule_id != 0 || interruption.is_some())
+                && !self.route_namespace.is_empty()
+                && !self.authority.is_empty()
+            {
+                let status = interruption.map_or(i32::from(self.status), |item| {
+                    if item.status == 0 {
+                        403
+                    } else {
+                        i32::from(item.status)
+                    }
+                });
+                let event = serde_json::json!({
+                    "log_type": "waf_event", "route_namespace": self.route_namespace, "authority": self.authority,
+                    "path": self.path, "method": self.method, "source_ip": self.source_ip,
+                    "rule_id": rule_id, "action": if interruption.is_some() { "block" } else { "observe" },
+                    "status_code": status, "request_raw": self.request_raw,
+                    "response_raw": if self.response_raw.is_empty() { format!("HTTP/2.0 {status}") } else { self.response_raw.clone() },
+                });
+                hostcalls::log(LogLevel::Info, &format!("WAF_EVENT_JSON:{event}")).ok();
+            }
         }
         true
     }
@@ -182,6 +267,14 @@ impl HttpContext for Stream {
             return Action::Continue;
         };
         let mut tx = waf.new_transaction();
+        if let Ok(Some(address)) = hostcalls::get_property(vec!["source", "address"]) {
+            if let Ok(address) = String::from_utf8(address) {
+                if let Ok(socket) = address.parse::<SocketAddr>() {
+                    self.source_ip = socket.ip().to_string();
+                    tx.set_remote_addr(&self.source_ip);
+                }
+            }
+        }
         let configured_memory = waf.config().request_body_in_memory_limit;
         let Ok(Some(path)) = self.get_http_request_header(":path") else {
             return Self::refuse(500);
@@ -196,6 +289,31 @@ impl HttpContext for Stream {
         let Ok(headers) = self.get_http_request_headers() else {
             return Self::refuse(500);
         };
+        self.route_namespace = route
+            .as_deref()
+            .and_then(|name| name.split_once('/'))
+            .map_or("", |(namespace, _)| namespace)
+            .to_owned();
+        let path_without_query = path.split('?').next().unwrap_or("");
+        self.path = if path_without_query.len() <= 1024 {
+            path_without_query.to_owned()
+        } else {
+            String::new()
+        };
+        self.method = method.clone();
+        self.authority = self
+            .get_http_request_header(":authority")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if self.authority.len() > 256 {
+            self.authority.clear();
+        }
+        self.request_raw = packet_summary(
+            &format!("{} {} {}", method, path_without_query, self.protocol),
+            &headers,
+            &["host", "accept", "content-type", "content-length"],
+        );
         for (name, value) in headers {
             tx.add_request_header(&name, value.as_bytes());
         }
@@ -257,6 +375,12 @@ impl HttpContext for Stream {
             .flatten()
             .and_then(|value| value.parse::<u16>().ok())
             .unwrap_or(200);
+        self.status = status;
+        self.response_raw = packet_summary(
+            &format!("{} {}", self.protocol, status),
+            &headers,
+            &["content-type", "content-length", "cache-control"],
+        );
         let Some(tx) = self.tx.as_mut() else {
             return Self::refuse(500);
         };
@@ -285,5 +409,25 @@ impl HttpContext for Stream {
             return Action::Pause;
         }
         self.response_body(body_size)
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::packet_summary;
+
+    #[test]
+    fn packet_summary_omits_sensitive_headers_and_body() {
+        let packet = packet_summary(
+            "GET /safe HTTP/2.0",
+            &[
+                ("Authorization".into(), "Bearer secret".into()),
+                ("Content-Type".into(), "text/plain".into()),
+            ],
+            &["content-type"],
+        );
+        assert!(packet.contains("content-type: text/plain"));
+        assert!(!packet.contains("Bearer"));
+        assert!(packet.ends_with("[报文体未采集]"));
     }
 }

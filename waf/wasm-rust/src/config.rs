@@ -80,6 +80,43 @@ pub fn directives(config: &Value) -> Result<String, String> {
     }
     let mut lines = Vec::new();
     if config
+        .get("maintenanceMode")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        lines.push("SecRule REQUEST_URI \"@rx .*\" \"id:10000,phase:1,deny,status:503,msg:'站点维护关闭, 请稍后访问!'\"".to_owned());
+    }
+    if let Some(custom) = config.get("customRules") {
+        let items = custom.as_array().ok_or("customRules must be an array")?;
+        for item in items {
+            let rule = item
+                .get("rule")
+                .and_then(Value::as_str)
+                .ok_or("customRules must contain rules")?;
+            if item
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                lines.push(rule.to_owned());
+            }
+        }
+    }
+    let supplemental_ids: BTreeSet<String> = config
+        .get("supplementalRules")
+        .and_then(Value::as_array)
+        .map(|rules| {
+            rules
+                .iter()
+                .filter_map(|rule| {
+                    rule.get("id")
+                        .and_then(Value::as_i64)
+                        .map(|id| id.to_string())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if config
         .get("useCRS")
         .and_then(Value::as_bool)
         .unwrap_or(false)
@@ -97,7 +134,9 @@ pub fn directives(config: &Value) -> Result<String, String> {
         if let Some(categories) = categories {
             for (name, enabled) in categories {
                 let file = format!("{name}.conf");
-                if !detection(&file) || !available.contains_key(&file) || !enabled.is_boolean() {
+                if (name != "OTHER" && (!detection(&file) || !available.contains_key(&file)))
+                    || !enabled.is_boolean()
+                {
                     return Err(format!("invalid CRS category {name}"));
                 }
             }
@@ -158,7 +197,9 @@ pub fn directives(config: &Value) -> Result<String, String> {
                     return Err(format!("invalid CRS rule state {id}"));
                 }
                 if enabled == false {
-                    if id.parse::<u32>().is_err() || !known_ids.contains(id) {
+                    if id.parse::<u32>().is_err()
+                        || !known_ids.contains(id) && !supplemental_ids.contains(id)
+                    {
                         return Err(format!("invalid CRS rule ID {id}"));
                     }
                     if active_ids.contains(id) {
@@ -175,13 +216,23 @@ pub fn directives(config: &Value) -> Result<String, String> {
     {
         lines.push("SecRequestBodyAccess On".to_owned());
     }
-    if let Some(custom) = config.get("customRules") {
-        let items = custom.as_array().ok_or("customRules must be an array")?;
+    lines.push("SecResponseBodyAccess Off".to_owned());
+    if config
+        .get("responseBodyAccess")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        lines.push("SecResponseBodyAccess On".to_owned());
+    }
+    if let Some(custom) = config.get("supplementalRules") {
+        let items = custom
+            .as_array()
+            .ok_or("supplementalRules must be an array")?;
         for item in items {
             let rule = item
                 .get("rule")
                 .and_then(Value::as_str)
-                .ok_or("customRules must contain rules")?;
+                .ok_or("supplementalRules must contain rules")?;
             if item
                 .get("enabled")
                 .and_then(Value::as_bool)
@@ -284,6 +335,45 @@ mod tests {
         let on = compile(br#"{"requestBodyAccess":true}"#).unwrap();
         assert!(!off.config().request_body_access);
         assert!(on.config().request_body_access);
+    }
+
+    #[test]
+    fn maintenance_supplemental_and_exception() {
+        let config = serde_json::json!({
+            "useCRS": true, "maintenanceMode": true, "responseBodyAccess": false,
+            "categories": {"OTHER": true}, "ruleStates": {"1000000": false},
+            "supplementalRules": [{"id": 1000000, "enabled": false, "rule": "SecRule REQUEST_URI \"@streq /probe\" \"id:1000000,phase:1,deny\""}],
+            "customRules": [{"enabled": true, "rule": "SecRule REQUEST_FILENAME \"@streq /safe\" \"id:1000001,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=942100\""}]
+        });
+        let text = directives(&config).unwrap();
+        assert!(text.contains("id:10000,phase:1,deny,status:503"));
+        assert!(!text.contains("id:1000000,phase:1,deny"));
+        assert!(
+            text.find("ctl:ruleRemoveById=942100").unwrap()
+                < text.find("Include @owasp_crs/REQUEST-942").unwrap()
+        );
+        let waf = compile_value(&config).unwrap();
+        assert!(!waf.config().response_body_access);
+        let on = compile(br#"{"responseBodyAccess":true}"#).unwrap();
+        assert!(on.config().response_body_access);
+    }
+
+    #[test]
+    fn maintenance_and_ip_exception_requests() {
+        let maintenance = compile(br#"{"maintenanceMode":true}"#).unwrap();
+        let mut tx = maintenance.new_transaction();
+        tx.process_uri(b"/", "GET", "HTTP/1.1");
+        tx.add_request_header("Host", b"example.com");
+        assert_eq!(tx.process_request_headers().unwrap().status, 503);
+
+        let waf = compile(br#"{"customRules":[{"enabled":true,"rule":"SecRule REMOTE_ADDR \"@ipMatch 192.0.2.1\" \"id:1000001,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=1000000\""},{"enabled":true,"rule":"SecRule REQUEST_URI \"@streq /blocked\" \"id:1000000,phase:1,deny,status:403\""}]}"#).unwrap();
+        for (ip, blocked) in [("192.0.2.1", false), ("192.0.2.2", true)] {
+            let mut tx = waf.new_transaction();
+            tx.set_remote_addr(ip);
+            tx.process_uri(b"/blocked", "GET", "HTTP/1.1");
+            tx.add_request_header("Host", b"example.com");
+            assert_eq!(tx.process_request_headers().is_some(), blocked);
+        }
     }
 
     #[test]

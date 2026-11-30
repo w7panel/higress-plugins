@@ -97,7 +97,13 @@ func handleInterruption(ctx wrapper.HttpContext, phase string, interruption *cty
 	if statusCode == 0 {
 		statusCode = 403
 	}
-	if err := proxywasm.SendHttpResponseWithDetail(uint32(statusCode), "waf", nil, nil, noGRPCStream); err != nil {
+	var headers [][2]string
+	var body []byte
+	if interruption.RuleID == 10000 {
+		headers = [][2]string{{"content-type", "text/html; charset=utf-8"}}
+		body = []byte("<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><title>站点维护中</title><body><h1>站点维护中</h1><p>请稍后访问。</p></body></html>")
+	}
+	if err := proxywasm.SendHttpResponseWithDetail(uint32(statusCode), "waf", headers, body, noGRPCStream); err != nil {
 		panic(err)
 	}
 

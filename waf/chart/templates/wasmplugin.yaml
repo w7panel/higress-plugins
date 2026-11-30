@@ -22,11 +22,12 @@ spec:
     useCRS: true
     paranoiaLevel: 1
     engineMode: "On"
-    policy:
-      protectionMode: disabled
-      useCRS: true
-      paranoiaLevel: 1
-      categories: {}
-      ruleStates: {}
-      customRules: []
+    requestBodyAccess: false
+    responseBodyAccess: false
+    maintenanceMode: false
+    categories:
+      OTHER: false
+    ruleStates: {}
+    supplementalRules: []
+    customRules: []
   matchRules: []

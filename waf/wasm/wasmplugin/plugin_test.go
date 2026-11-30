@@ -25,6 +25,9 @@ func TestBuildDirectives(t *testing.T) {
 		{"category disabled", `{"useCRS":true,"categories":{"REQUEST-941-APPLICATION-ATTACK-XSS":false}}`, "Include @owasp_crs/REQUEST-942-APPLICATION-ATTACK-SQLI.conf", "Include @owasp_crs/REQUEST-941-APPLICATION-ATTACK-XSS.conf"},
 		{"policy directives", `{"useCRS":true,"ruleStates":{"942100":false},"customRules":[{"id":1000000,"rule":"SecRule REQUEST_URI \"@streq /probe\" \"id:1000000,phase:1,deny\"","enabled":true}]}`, "SecRuleRemoveById 942100", ""},
 		{"disabled category and rule", `{"useCRS":true,"categories":{"REQUEST-942-APPLICATION-ATTACK-SQLI":false},"ruleStates":{"942100":false}}`, "Include @owasp_crs/REQUEST-941-APPLICATION-ATTACK-XSS.conf", "SecRuleRemoveById 942100"},
+		{"maintenance", `{"maintenanceMode":true}`, "id:10000,phase:1,deny,status:503", ""},
+		{"supplemental category", `{"useCRS":true,"categories":{"OTHER":false},"ruleStates":{"1000000":false},"supplementalRules":[{"id":1000000,"rule":"SecRule REQUEST_URI \"@streq /probe\" \"id:1000000,phase:1,deny\"","enabled":false}]}`, "SecRuleEngine On", "id:1000000,phase:1,deny"},
+		{"supplemental enabled", `{"useCRS":true,"categories":{"OTHER":true},"supplementalRules":[{"id":1000000,"rule":"SecRule REQUEST_URI \"@streq /probe\" \"id:1000000,phase:1,deny\"","enabled":true}]}`, "id:1000000,phase:1,deny", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -39,6 +42,84 @@ func TestBuildDirectives(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestExceptionPrecedesCRSAndResponseBodySwitch(t *testing.T) {
+	directives, err := buildDirectives(gjson.Parse(`{"useCRS":true,"responseBodyAccess":false,"customRules":[{"rule":"SecRule REQUEST_FILENAME \"@streq /safe\" \"id:1000001,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=942100\"","enabled":true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Index(directives, "ctl:ruleRemoveById=942100") > strings.Index(directives, "Include @owasp_crs/REQUEST-942") {
+		t.Fatal("exception must run before CRS")
+	}
+	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(root).WithDirectives(directives))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := waf.NewTransaction()
+	defer tx.Close()
+	if tx.IsResponseBodyAccessible() {
+		t.Fatal("response body should be off")
+	}
+	directives, err = buildDirectives(gjson.Parse(`{"responseBodyAccess":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waf, err = coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(root).WithDirectives(directives))
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := waf.NewTransaction()
+	defer on.Close()
+	if !on.IsResponseBodyAccessible() {
+		t.Fatal("response body should be on")
+	}
+}
+
+func TestMaintenanceAndExceptionRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		config string
+		path   string
+		status int
+	}{
+		{"maintenance", `{"maintenanceMode":true}`, "/", 503},
+		{"rule blocks", `{"customRules":[{"enabled":true,"rule":"SecRule REQUEST_URI \"@streq /blocked\" \"id:1000000,phase:1,deny,status:403\""}]}`, "/blocked", 403},
+		{"exception allows", `{"customRules":[{"enabled":true,"rule":"SecRule REQUEST_URI \"@streq /blocked\" \"id:1000001,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=1000000\""},{"enabled":true,"rule":"SecRule REQUEST_URI \"@streq /blocked\" \"id:1000000,phase:1,deny,status:403\""}]}`, "/blocked", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			directives, err := buildDirectives(gjson.Parse(tc.config))
+			if err != nil {
+				t.Fatal(err)
+			}
+			waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(root).WithDirectives(directives))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx := waf.NewTransaction()
+			defer tx.Close()
+			tx.ProcessURI(tc.path, "GET", "HTTP/1.1")
+			tx.AddRequestHeader("Host", "example.com")
+			interruption := tx.ProcessRequestHeaders()
+			status := 0
+			if interruption != nil {
+				status = interruption.Status
+			}
+			if status != tc.status {
+				t.Fatalf("status = %d, want %d", status, tc.status)
+			}
+		})
+	}
+}
+
+func TestPacketSummaryKeepsOnlyAllowedHeaders(t *testing.T) {
+	summary := packetSummary("GET /safe HTTP/2.0", [][2]string{
+		{"Authorization", "Bearer secret"}, {"Cookie", "session=secret"},
+		{"Content-Type", "text/plain\r\nInjected: secret"},
+	}, []string{"content-type"})
+	if strings.Contains(summary, "Bearer") || strings.Contains(summary, "session=") || strings.Contains(summary, "\r") || strings.Contains(summary, "\nInjected:") || !strings.Contains(summary, "content-type: text/plain") {
+		t.Fatalf("unsafe packet summary: %q", summary)
 	}
 }
 
@@ -74,19 +155,19 @@ func TestRequestBodyAccessFollowsConfig(t *testing.T) {
 type testPluginContext struct{ values map[string]interface{} }
 
 func (c *testPluginContext) SetContext(key string, value interface{}) { c.values[key] = value }
-func (c *testPluginContext) GetContext(key string) interface{} { return c.values[key] }
-func (*testPluginContext) EnableRuleLevelConfigIsolation() {}
-func (*testPluginContext) IsRuleLevelConfigIsolation() bool { return false }
-func (*testPluginContext) GetFingerPrint() string { return "" }
-func (*testPluginContext) DoLeaderElection() {}
-func (*testPluginContext) IsLeader() bool { return false }
+func (c *testPluginContext) GetContext(key string) interface{}        { return c.values[key] }
+func (*testPluginContext) EnableRuleLevelConfigIsolation()            {}
+func (*testPluginContext) IsRuleLevelConfigIsolation() bool           { return false }
+func (*testPluginContext) GetFingerPrint() string                     { return "" }
+func (*testPluginContext) DoLeaderElection()                          {}
+func (*testPluginContext) IsLeader() bool                             { return false }
 
 func TestParseConfigSharesIdenticalWAF(t *testing.T) {
 	ctx := &testPluginContext{values: map[string]interface{}{}}
 	var first, same, changed WafConfig
 	for _, test := range []struct {
 		json string
-		out *WafConfig
+		out  *WafConfig
 	}{
 		{`{"useCRS":true}`, &first},
 		{`{"useCRS":true,"policy":{"unrelated":true}}`, &same},

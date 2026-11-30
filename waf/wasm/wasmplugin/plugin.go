@@ -85,6 +85,25 @@ func buildDirectives(json gjson.Result) (string, error) {
 	if level < 1 || level > 4 {
 		return "", fmt.Errorf("invalid paranoia level %d", level)
 	}
+	if json.Get("maintenanceMode").Bool() {
+		secRules = append(secRules, `SecRule REQUEST_URI "@rx .*" "id:10000,phase:1,deny,status:503,msg:'站点维护关闭, 请稍后访问!'"`)
+	}
+	custom := json.Get("customRules")
+	if custom.Exists() {
+		if !custom.IsArray() {
+			return "", errors.New("customRules must be an array")
+		}
+		for _, item := range custom.Array() {
+			rule := item.Get("rule")
+			if rule.Type != gjson.String {
+				return "", errors.New("customRules must contain rules")
+			}
+			if item.Get("enabled").Bool() {
+				secRules = append(secRules, rule.String())
+			}
+		}
+	}
+	supplemental := json.Get("supplementalRules")
 	if json.Get("useCRS").Bool() {
 		categories := json.Get("categories")
 		entries, err := fs.ReadDir(root, "@owasp_crs")
@@ -109,7 +128,7 @@ func buildDirectives(json gjson.Result) (string, error) {
 			}
 			for name, enabled := range categories.Map() {
 				file := name + ".conf"
-				if !isDetectionFile(file) || !contains(available, file) || enabled.Type != gjson.True && enabled.Type != gjson.False {
+				if name != "OTHER" && (!isDetectionFile(file) || !contains(available, file)) || enabled.Type != gjson.True && enabled.Type != gjson.False {
 					return "", fmt.Errorf("invalid CRS category %q", name)
 				}
 			}
@@ -166,7 +185,14 @@ func buildDirectives(json gjson.Result) (string, error) {
 			}
 			for id, enabled := range states.Map() {
 				if !enabled.Bool() {
-					if _, err := strconv.Atoi(id); err != nil || !knownIDs[id] {
+					supplementalID := false
+					for _, item := range supplemental.Array() {
+						if item.Get("id").String() == id {
+							supplementalID = true
+							break
+						}
+					}
+					if _, err := strconv.Atoi(id); err != nil || !knownIDs[id] && !supplementalID {
 						return "", fmt.Errorf("invalid CRS rule ID %q", id)
 					}
 					if activeIDs[id] {
@@ -179,20 +205,22 @@ func buildDirectives(json gjson.Result) (string, error) {
 	if json.Get("requestBodyAccess").Bool() {
 		secRules = append(secRules, "SecRequestBodyAccess On")
 	}
-	custom := json.Get("customRules")
-	if custom.Exists() {
-		if !custom.IsArray() {
-			return "", errors.New("customRules must be an array")
+	secRules = append(secRules, "SecResponseBodyAccess Off")
+	if json.Get("responseBodyAccess").Bool() {
+		secRules = append(secRules, "SecResponseBodyAccess On")
+	}
+	if supplemental.Exists() {
+		if !supplemental.IsArray() {
+			return "", errors.New("supplementalRules must be an array")
 		}
-		for _, item := range custom.Array() {
+		for _, item := range supplemental.Array() {
 			rule := item.Get("rule")
 			if rule.Type != gjson.String {
-				return "", errors.New("customRules must contain rules")
+				return "", errors.New("supplementalRules must contain rules")
 			}
-			if !item.Get("enabled").Bool() {
-				continue
+			if item.Get("enabled").Bool() {
+				secRules = append(secRules, rule.String())
 			}
-			secRules = append(secRules, rule.String())
 		}
 	}
 	secRules = append(secRules, "SecRuleEngine "+mode)
@@ -300,6 +328,21 @@ func onHttpRequestHeaders(ctx wrapper.HttpContext, config WafConfig, log log.Log
 	if err == nil {
 		tx.AddRequestHeader("Host", authority)
 		tx.SetServerName(parseServerName(log, authority))
+	}
+	ctx.SetContext("wafSourceIP", srcIP)
+	if len(authority) <= 256 {
+		ctx.SetContext("wafAuthority", authority)
+	}
+	path := strings.SplitN(uri, "?", 2)[0]
+	if len(path) <= 1024 {
+		ctx.SetContext("wafPath", path)
+	}
+	ctx.SetContext("wafMethod", method)
+	ctx.SetContext("wafRequestRaw", packetSummary(method+" "+path+" "+string(protocol), hs, []string{"host", "accept", "content-type", "content-length"}))
+	if route, err := proxywasm.GetProperty([]string{"route_name"}); err == nil {
+		if namespace, _, ok := strings.Cut(string(route), "/"); ok {
+			ctx.SetContext("wafRouteNamespace", namespace)
+		}
 	}
 
 	interruption := tx.ProcessRequestHeaders()
@@ -411,6 +454,7 @@ func onHttpResponseHeaders(ctx wrapper.HttpContext, config WafConfig, log log.Lo
 	if err != nil {
 		code = 0
 	}
+	ctx.SetContext("wafStatus", code)
 
 	hs, err := proxywasm.GetHttpResponseHeaders()
 	if err != nil {
@@ -421,6 +465,7 @@ func onHttpResponseHeaders(ctx wrapper.HttpContext, config WafConfig, log log.Lo
 	for _, h := range hs {
 		tx.AddResponseHeader(h[0], h[1])
 	}
+	ctx.SetContext("wafResponseRaw", packetSummary("HTTP/2.0 "+status, hs, []string{"content-type", "content-length", "cache-control"}))
 
 	httpProtocol, _ := ctx.GetContext("httpProtocol").(string)
 	interruption := tx.ProcessResponseHeaders(code, httpProtocol)
@@ -519,6 +564,7 @@ func onHttpStreamDone(ctx wrapper.HttpContext, config WafConfig, log log.Log) {
 	}
 
 	tx.ProcessLogging()
+	logWafEvent(ctx, tx)
 
 	_ = tx.Close()
 }

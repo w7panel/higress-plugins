@@ -1,20 +1,20 @@
 # WAF 插件
 
-独立维护的 WAF Wasm 与 MicroApp，内置 OWASP CRS v4.30.0。系统规则按实际 conf 文件加载；自定义规则使用 ModSecurity `SecRule` 语法。
+独立维护的 WAF Wasm 与 MicroApp，内置 OWASP CRS v4.30.0。系统规则按实际 conf 文件加载；补充规则和误报处理规则使用 ModSecurity `SecRule` 语法。
 
 ## 自维护版本（2026-11-20）
 
 - Wasm 源码和固定版本 CRS 在 `wasm/`；CRS 上游提交 `e03a4f6dabc7a30ebd8c52c97d28a154f590a48f`，原许可证保留于 `wasm/CRS-LICENSE`。Higress 原插件代码许可证见 `wasm/HIGRESS-LICENSE`。
 - `python3 ui/scripts/generate_catalog.py --check` 核对 627 条规则、21 个检测 conf 的清单与中文名称映射；映射缺 ID、缺中文名称、重复 ID 或清单过期时失败。中文名称按 CRS 检测消息逐条整理，原始英文 `message` 保留供逐条核对；界面按 conf 折叠显示检测规则，可逐条开关。
-- 全局策略可设置 CRS 总开关、PL1–PL4、防护模式（关闭、拦截、仅记录）、请求体检查和自定义规则。域名默认逐项跟随全局，可分别覆盖防护模式、CRS、强度、类别、单条规则、请求体检查及全局自定义规则；每项可恢复跟随。关闭防护时仍可编辑配置，重新开启后生效。自定义规则 ID 从 1000000 起。
+- 全局与域名配置使用扁平字段，不再写入嵌套 `policy` 或 `overrides`。防护开关开启后可选择拦截、观察、维护模式及 PL1–PL4；请求头和响应头始终检查，请求体与响应体检查可单独开启。域名关闭防护开关会删除其 Ingress 对应的 WAF 配置，随后执行全局策略。全局的补充规则写入 `supplementalRules`，在系统规则的“补充防护”类别逐条控制，类别默认关闭；误报处理规则写入 `customRules`，只能从防护日志创建。规则 ID 从 1000000 起。
 - `VERSION=0.1.0-crs4.30.0-verified make build-image` 构建 `ccr.ccs.tencentyun.com/afan-public/w7panel-waf:<版本>`；`make push-image` 推送。构建固定使用 Higress Go 1.24.4、Coraza 3.3.3、`no_fs_access` 标签和 `https://goproxy.cn,direct` 模块镜像。`make build-rust-image` 使用 mise Rust 1.99.1 构建实验版 `ccr.ccs.tencentyun.com/afan-public/w7panel-wafrust:<版本>`，`make push-rust-image` 推送；先按 `wasm-rust/README.md` 安装 Rust WASM target。`make build-helm` 生成默认停用的 WasmPlugin Chart。新资源默认 PL1、On，旧策略不迁移。升级已有 Helm release 前，先核对 Chart 中包含的全部资源。
 - 发布顺序：先构建并推送 Wasm，备份原 WasmPlugin YAML，保持 `defaultConfigDisable: true` 与 `matchRules: []` 切换 OCI 地址和清空旧配置；再发布 WAF 前端，最后发布移除旧 WAF 路由的面板。仅在受控测试窗口启用规则，资源或请求异常时立即回滚，结束后恢复原配置。
 
-防护开关支持禁用、开启防护、仅观察；域名额外支持跟随全局。域名跟随全局时，只执行和显示全局设置；切回其他防护模式时，原有域名设置恢复。全局添加的自定义规则默认不执行，由各域名逐条开启。删除全局自定义规则时会清理域名对应的开关状态。
+维护模式对请求返回 503 和维护页面；观察模式只记录命中，不拦截。域名规则开启时使用自己的配置；关闭时清理对应 Ingress 的独立配置并使用全局配置。
 
-系统或自定义规则使用 `REQUEST_BODY`、POST 表单参数等请求体变量时，打开通用设置中的“读取请求体”。MicroApp 会写入 `SecRequestBodyAccess On`；全局配置提供默认值，域名配置可覆盖。此开关默认关闭，开启会让网关读取请求体，可能增加内存占用。仅添加 phase 2 `SecRule` 不会自动启用请求体读取。更新前端后，需重新保存对应配置才会改写已下发的 WasmPlugin。
+规则使用 `REQUEST_BODY`、POST 表单参数等请求体变量时，打开“请求体”过滤开关。MicroApp 会写入 `SecRequestBodyAccess On`；响应体过滤对应 `SecResponseBodyAccess On`。两个开关默认关闭，开启会让网关读取报文体，可能增加内存占用。仅添加 phase 2 `SecRule` 不会自动启用请求体读取。更新前端后，需重新保存对应配置才会改写已下发的 WasmPlugin。
 
-宿主通过 `window.$wujie.props` 提供 `configScope`、`domain`、`namespace`、`ingressName`、`k8sproxy`、`panelProxy`、`handles.toStoreInstall` 和 `refreshPluginConfig()`。MicroApp 在浏览器内校验、继承、编译策略，通过宿主 `k8sproxy` 以当前用户权限直接读写 WasmPlugin JSON（Kubernetes YAML 资源）。保存时保留 `metadata.resourceVersion`，并发修改由 Kubernetes 拒绝。域名配置还需能读取相应 Ingress。自定义 SecRule 由前端检查格式和 ID，完整语法仍由网关加载时检验。防护日志检查 `default` 下是否已安装 `metrics-traffic` AppGroup；未安装时可从应用市场跳转安装。已安装时经面板通用 Service 代理访问 `default/metrics-traffic:8080` 的 `/api/v1/traffic/waf-logs`，查询 metrics-traffic 保存于 VictoriaLogs 的拦截记录。防护日志分为按域名、路径和状态码聚合的攻击事件，以及可展开、分页查看的攻击日志；支持时间、域名、路径、状态码筛选和手动开启的 30 秒自动刷新。
+宿主通过 `window.$wujie.props` 提供 `configScope`、`domain`、`namespace`、`ingressName`、`k8sproxy`、`panelProxy`、`handles.toStoreInstall` 和 `refreshPluginConfig()`。MicroApp 通过宿主 `k8sproxy` 以当前用户权限直接读写 WasmPlugin JSON（Kubernetes YAML 资源）。保存时保留 `metadata.resourceVersion`，并发修改由 Kubernetes 拒绝。域名配置还需能读取相应 Ingress。补充和误报处理 SecRule 由前端检查格式和 ID，完整语法仍由网关加载时检验。WAF Wasm 输出结构化命中事件，由 `metrics-traffic` 的 Vector 采集到 VictoriaLogs；事件只含来源 IP、域名、无查询参数路径、方法、状态、规则 ID、动作和有限长度的允许头摘要，不采集报文体、Cookie、Authorization。防护日志检查 `default` 下是否已安装 `metrics-traffic` AppGroup；未安装时可从应用市场跳转安装。已安装时经面板通用 Service 代理访问 `default/metrics-traffic:8080` 的 `/api/v1/traffic/waf-logs`。防护日志分为聚合攻击事件和分页原始日志；支持时间、域名、路径、状态码筛选和手动开启的 30 秒自动刷新。默认查询最近一小时，自定义时间范围最长 30 天。
 
 ## 本地联调
 

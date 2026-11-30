@@ -2,9 +2,14 @@ import catalog from '../system-rules.json' with { type: 'json' }
 import { validateCustomRules } from './rules.mjs'
 
 const pluginPath = '/apis/extensions.higress.io/v1alpha1/namespaces/higress-system/wasmplugins/w7panel-pluginwaf'
+export const SUPPLEMENTAL_CATEGORY = 'OTHER'
 const files = new Set(catalog.files.map(file => file.name.replace(/\.conf$/, '')))
-const detectionFiles = new Map(catalog.rules.filter(rule => !rule.internal && rule.message).map(rule => [rule.id, rule.file.replace(/\.conf$/, '')]))
-const uiCatalog = { ...catalog, files: catalog.files.map(file => ({ ...file, name: file.name.replace(/\.conf$/, '') })), rules: catalog.rules.map(rule => ({ ...rule, file: rule.file.replace(/\.conf$/, '') })) }
+const detectionIds = new Set(catalog.rules.filter(rule => !rule.internal && rule.message).map(rule => rule.id))
+const uiCatalog = {
+  ...catalog,
+  files: catalog.files.map(file => ({ ...file, name: file.name.replace(/\.conf$/, '') })),
+  rules: catalog.rules.map(rule => ({ ...rule, file: rule.file.replace(/\.conf$/, '') })),
+}
 
 function context(props) {
   const scope = props.configScope === 'rule' ? 'rule' : 'global'
@@ -25,64 +30,84 @@ async function ingress(props) {
   if (!item?.spec?.rules?.[0]?.host) throw new Error('无法读取当前域名')
 }
 
-const policy = value => ({ categories: {}, customRules: [], ...value })
-function domainPolicy(value) {
-  const overrides = policy(value)
-  overrides.protectionMode ||= 'inherit'
-  delete overrides.useCRS
-  overrides.customRuleStates ||= {}
-  delete overrides.enabledGlobalIds
-  if (overrides.policyVersion === 2) return overrides
-  const inherit = overrides.protectionMode === 'inherit'
+const modeOf = config => config.maintenanceMode ? 'maintenance' : config.engineMode === 'DetectionOnly' ? 'observe' : 'custom'
+function globalPolicy(plugin) {
+  const config = plugin.spec?.defaultConfig || {}
   return {
-    ...overrides,
-    policyVersion: 2,
-    requestBodyAccess: inherit ? null : overrides.requestBodyAccess ?? null,
-    paranoiaLevel: inherit ? null : overrides.paranoiaLevel ?? null,
-    categories: inherit ? {} : overrides.categories,
-    ruleStates: inherit ? {} : overrides.ruleStates || {},
+    enabled: plugin.spec?.defaultConfigDisable === false,
+    protectionMode: modeOf(config),
+    paranoiaLevel: config.paranoiaLevel || 1,
+    requestBodyAccess: config.requestBodyAccess === true,
+    responseBodyAccess: config.responseBodyAccess === true,
+    categories: { [SUPPLEMENTAL_CATEGORY]: false, ...config.categories },
+    ruleStates: { ...config.ruleStates },
+    supplementalRules: (config.supplementalRules || []).map(rule => ({ id: rule.id, name: rule.name, rule: rule.rule })),
+    customRules: config.customRules || [],
   }
 }
-function globalConfig(plugin) {
-  const config = plugin.spec?.defaultConfig || {}
-  const global = policy(config.policy)
-  delete global.useCRS
-  global.customRules = global.customRules.map(rule => ({ ...rule, enabled: false }))
-  if (!global.protectionMode) global.protectionMode = 'disabled'
-  return { config, global }
+
+function domainPolicy(config, enabled, global) {
+  const source = config || {}
+  return {
+    enabled,
+    protectionMode: modeOf(source),
+    paranoiaLevel: source.paranoiaLevel ?? global.paranoiaLevel,
+    requestBodyAccess: source.requestBodyAccess ?? global.requestBodyAccess,
+    responseBodyAccess: source.responseBodyAccess ?? global.responseBodyAccess,
+    categories: { ...source.categories },
+    ruleStates: { ...source.ruleStates },
+    customRules: source.customRules || [],
+  }
 }
+
 const findRule = (rules, target) => rules.findIndex(rule => rule.ingress?.includes(target))
 
-export function compile(global, overrides) {
-  for (const entry of [global, overrides].filter(Boolean)) {
-    for (const name of Object.keys(entry.categories || {})) if (!files.has(name)) throw new Error(`未知 CRS 规则文件：${name}`)
-    for (const id of Object.keys(entry.ruleStates || {})) if (!detectionFiles.has(Number(id))) throw new Error(`未知 CRS 规则 ID：${id}`)
+export function compile(global, domain) {
+  const supplemental = global.supplementalRules || []
+  const supplementalIds = new Set(supplemental.map(rule => rule.id))
+  for (const entry of [global, domain].filter(Boolean)) {
+    for (const name of Object.keys(entry.categories || {})) if (name !== SUPPLEMENTAL_CATEGORY && !files.has(name)) throw new Error(`未知 CRS 规则文件：${name}`)
+    for (const id of Object.keys(entry.ruleStates || {})) if (!detectionIds.has(Number(id)) && !supplementalIds.has(Number(id))) throw new Error(`未知规则 ID：${id}`)
+    if (![1, 2, 3, 4].includes(entry.paranoiaLevel)) throw new Error('防护强度无效')
+    if (!['custom', 'observe', 'maintenance'].includes(entry.protectionMode)) throw new Error('防护模式无效')
   }
-  if (!['disabled', 'custom', 'observe'].includes(global.protectionMode || 'disabled')) throw new Error('全局防护开关无效')
-  if (overrides && !['disabled', 'custom', 'observe', 'inherit'].includes(overrides.protectionMode || 'inherit')) throw new Error('域名防护开关无效')
-  if (global.paranoiaLevel && ![1, 2, 3, 4].includes(global.paranoiaLevel)) throw new Error('防护强度无效')
-  if (overrides?.paranoiaLevel && ![1, 2, 3, 4].includes(overrides.paranoiaLevel)) throw new Error('域名防护强度无效')
-  const ruleError = validateCustomRules(global.customRules || [])
-  if (ruleError) throw new Error(ruleError)
-  if (overrides?.customRules?.length) throw new Error('自定义规则只能在全局添加')
-  const legacyInherit = overrides && overrides.policyVersion !== 2 && (!overrides.protectionMode || overrides.protectionMode === 'inherit')
-  const own = overrides && !legacyInherit && overrides.protectionMode && overrides.protectionMode !== 'inherit' ? overrides : null
-  const mode = overrides?.protectionMode && overrides.protectionMode !== 'inherit' ? overrides.protectionMode : global.protectionMode
-  const categories = { ...global.categories, ...own?.categories }
-  const ruleStates = { ...global.ruleStates, ...own?.ruleStates }
-  const customRules = (global.customRules || []).map(rule => ({ id: rule.id, rule: rule.rule.trim(), enabled: own?.customRuleStates?.[rule.id] === true }))
-  return { useCRS: true, categories, ruleStates, customRules, requestBodyAccess: own?.requestBodyAccess ?? global.requestBodyAccess ?? false, engineMode: mode === 'observe' ? 'DetectionOnly' : 'On', paranoiaLevel: own?.paranoiaLevel ?? global.paranoiaLevel ?? 1 }
+  for (const rule of supplemental) if (!String(rule.name || '').trim()) throw new Error('补充规则需要名称')
+  for (const list of [supplemental, domain?.customRules || global.customRules || []]) {
+    const error = validateCustomRules(list)
+    if (error) throw new Error(error)
+  }
+  const customRules = domain?.customRules || global.customRules || []
+  for (const rule of customRules) if (supplementalIds.has(rule.id)) throw new Error(`规则 ID ${rule.id} 重复`)
+  const own = domain?.enabled ? domain : null
+  const mode = own?.protectionMode || global.protectionMode
+  const categories = own?.categories || global.categories
+  const ruleStates = own?.ruleStates || global.ruleStates
+  return {
+    useCRS: true, categories, ruleStates,
+    supplementalRules: supplemental.map(rule => ({ ...rule, enabled: categories[SUPPLEMENTAL_CATEGORY] === true && ruleStates[rule.id] !== false })),
+    customRules: customRules.map(rule => ({ ...rule, enabled: rule.enabled !== false })),
+    requestBodyAccess: own?.requestBodyAccess ?? global.requestBodyAccess,
+    responseBodyAccess: own?.responseBodyAccess ?? global.responseBodyAccess,
+    engineMode: mode === 'observe' ? 'DetectionOnly' : 'On',
+    maintenanceMode: mode === 'maintenance',
+    paranoiaLevel: own?.paranoiaLevel ?? global.paranoiaLevel,
+  }
 }
 
 export async function loadWafConfig(props) {
   const { scope, target } = context(props)
   if (scope === 'rule') await ingress(props)
   const plugin = await k8s(props, pluginPath)
-  const { global } = globalConfig(plugin)
-  const rules = plugin.spec?.matchRules || []
-  const config = rules[findRule(rules, target)]?.config || {}
-  const overrides = domainPolicy(config.overrides)
-  return { global, overrides, catalog: uiCatalog }
+  const global = globalPolicy(plugin)
+  const rule = (plugin.spec?.matchRules || [])[findRule(plugin.spec?.matchRules || [], target)]
+  return { global, overrides: domainPolicy(rule?.config, rule?.configDisable !== true && !!rule, global), catalog: uiCatalog }
+}
+
+function removeIngress(rules, index, target) {
+  if (index < 0) return
+  const rule = rules[index]
+  rule.ingress = rule.ingress.filter(name => name !== target)
+  if (!rule.ingress.length && !Object.entries(rule).some(([key, value]) => !['ingress', 'config', 'configDisable'].includes(key) && Array.isArray(value) && value.length)) rules.splice(index, 1)
 }
 
 export async function saveWafConfig(props, input) {
@@ -90,63 +115,33 @@ export async function saveWafConfig(props, input) {
   if (scope === 'rule') await ingress(props)
   const plugin = await k8s(props, pluginPath)
   const spec = plugin.spec || (plugin.spec = {})
-  const { config, global: savedGlobal } = globalConfig(plugin)
   const rules = spec.matchRules || (spec.matchRules = [])
   if (scope === 'global') {
-    const global = policy(input)
-    delete global.useCRS
-    global.customRules = global.customRules.map(rule => ({ ...rule, enabled: false }))
-    Object.assign(config, compile(global), { policy: global })
-    delete config.w7Policy
-    for (const key of ['ruleFiles', 'secRules']) delete config[key]
-    delete config.w7LegacyRules
-    spec.defaultConfig = config
-    spec.defaultConfigDisable = global.protectionMode === 'disabled'
-    const customRuleIds = new Set(global.customRules.map(rule => String(rule.id)))
+    const global = { ...input, supplementalRules: input.supplementalRules || [], customRules: input.customRules || [] }
+    spec.defaultConfig = compile(global)
+    spec.defaultConfigDisable = !global.enabled
     for (const rule of rules) {
-      if (rule.config) delete rule.config.w7Policy
-      if (!rule.config?.overrides && !rule.config?.w7Overrides) continue
-      const overrides = policy(rule.config.overrides)
-      delete overrides.useCRS
-      overrides.customRuleStates ||= {}
-      for (const id of Object.keys(overrides.customRuleStates)) if (!customRuleIds.has(id)) delete overrides.customRuleStates[id]
-      delete overrides.enabledGlobalIds
-      if (!overrides.protectionMode) overrides.protectionMode = 'inherit'
-      Object.assign(rule.config, compile(global, overrides), { overrides })
-      delete rule.config.w7Overrides
-      for (const key of ['ruleFiles', 'secRules']) delete rule.config[key]
-      rule.configDisable = (overrides.protectionMode === 'inherit' ? global.protectionMode : overrides.protectionMode) === 'disabled'
+      if (!rule.config?.useCRS) continue
+      const domain = domainPolicy(rule.config, rule.configDisable !== true, global)
+      const valid = new Set([...detectionIds, ...global.supplementalRules.map(item => item.id)])
+      domain.ruleStates = Object.fromEntries(Object.entries(domain.ruleStates).filter(([id]) => valid.has(Number(id))))
+      rule.config = compile(global, domain)
+      rule.configDisable = !domain.enabled
     }
   } else {
-    delete config.w7Policy
-    const overrides = domainPolicy(input)
-    overrides.policyVersion = 2
-    if (!overrides.protectionMode) overrides.protectionMode = 'inherit'
-    const compiled = compile(savedGlobal, overrides)
+    const global = globalPolicy(plugin)
+    const domain = { ...input, customRules: input.customRules || [] }
     let index = findRule(rules, target)
-    if (index < 0) {
-      rules.push({ ingress: [target], config: {}, configDisable: false })
-      index = rules.length - 1
-    } else {
-      const rule = rules[index]
-      const remaining = (rule.ingress || []).filter(name => name !== target)
-      const shared = remaining.length || Object.entries(rule).some(([key, value]) => !['ingress', 'config', 'configDisable'].includes(key) && Array.isArray(value) && value.length)
-      if (shared) {
-        const isolated = structuredClone(rule)
-        isolated.ingress = [target]
-        for (const [key, value] of Object.entries(isolated)) if (!['ingress', 'config', 'configDisable'].includes(key) && Array.isArray(value) && value.length) delete isolated[key]
-        if (remaining.length) rule.ingress = remaining
-        else delete rule.ingress
-        rules.push(isolated)
-        index = rules.length - 1
+    if (!domain.enabled) removeIngress(rules, index, target)
+    else {
+      const compiled = compile(global, domain)
+      if (index >= 0 && (rules[index].ingress.length > 1 || Object.entries(rules[index]).some(([key, value]) => !['ingress', 'config', 'configDisable'].includes(key) && Array.isArray(value) && value.length))) {
+        removeIngress(rules, index, target)
+        index = -1
       }
+      if (index < 0) rules.push({ ingress: [target], config: compiled, configDisable: false })
+      else { rules[index].config = compiled; rules[index].configDisable = false }
     }
-    const rule = rules[index]
-    rule.config = { ...rule.config, ...compiled, overrides }
-    delete rule.config.w7Policy
-    delete rule.config.w7Overrides
-    for (const key of ['ruleFiles', 'secRules']) delete rule.config[key]
-    rule.configDisable = (overrides.protectionMode === 'inherit' ? savedGlobal.protectionMode : overrides.protectionMode) === 'disabled'
   }
   await k8s(props, pluginPath, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(plugin) })
   await props.refreshPluginConfig?.()
