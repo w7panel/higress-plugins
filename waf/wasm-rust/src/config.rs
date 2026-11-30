@@ -338,6 +338,29 @@ mod tests {
     }
 
     #[test]
+    fn observe_response_body_records_match_without_interruption() {
+        let waf = compile(br#"{"useCRS":true,"engineMode":"DetectionOnly","responseBodyAccess":true,"customRules":[{"enabled":true,"rule":"SecRule RESPONSE_BODY \"@contains probe-response\" \"id:1000001,phase:4,deny,status:403\""}]}"#).unwrap();
+        let mut tx = waf.new_transaction();
+        tx.process_request_headers();
+        tx.process_request_body(b"");
+        tx.add_response_header("Content-Type", "text/plain");
+        assert!(tx.process_response_headers(200, "HTTP/2.0").is_none());
+        assert!(tx.is_response_body_processable());
+        assert!(tx.process_response_body(b"probe-response").is_none());
+        assert!(tx
+            .matched_rules()
+            .iter()
+            .any(|rule| rule.rule_id() == 1000001));
+
+        let mut js = waf.new_transaction();
+        js.process_request_headers();
+        js.process_request_body(b"");
+        js.add_response_header("Content-Type", "application/javascript");
+        js.process_response_headers(200, "HTTP/2.0");
+        assert!(!js.is_response_body_processable());
+    }
+
+    #[test]
     fn maintenance_supplemental_and_exception() {
         let config = serde_json::json!({
             "useCRS": true, "maintenanceMode": true, "responseBodyAccess": false,

@@ -55,6 +55,7 @@ impl RootContext for Root {
             disabled: false,
             request_done: false,
             response_done: false,
+            observed_response_body: Vec::new(),
             request_memory_limit: 0,
             protocol: "HTTP/2.0".to_owned(),
             route_namespace: String::new(),
@@ -75,6 +76,7 @@ struct Stream {
     disabled: bool,
     request_done: bool,
     response_done: bool,
+    observed_response_body: Vec<u8>,
     request_memory_limit: usize,
     protocol: String,
     route_namespace: String,
@@ -202,6 +204,30 @@ impl Stream {
         }
         Action::Continue
     }
+
+    fn observe_response_body(&mut self, size: usize, end_of_stream: bool) -> Action {
+        // shortcut: inspect only the first MiB while forwarding the full response in observation mode.
+        let remaining = (1024usize * 1024).saturating_sub(self.observed_response_body.len());
+        if remaining > 0 && size > 0 {
+            match hostcalls::get_buffer(BufferType::HttpResponseBody, 0, size.min(remaining)) {
+                Ok(Some(body)) => self.observed_response_body.extend_from_slice(&body),
+                _ => {
+                    hostcalls::log(
+                        LogLevel::Error,
+                        "waf-rust read observed response body failed",
+                    )
+                    .ok();
+                }
+            };
+        }
+        if end_of_stream {
+            self.response_done = true;
+            self.tx
+                .as_mut()
+                .and_then(|tx| tx.process_response_body(&self.observed_response_body));
+        }
+        Action::Continue
+    }
 }
 
 impl Context for Stream {
@@ -211,6 +237,7 @@ impl Context for Stream {
                 hostcalls::log(LogLevel::Error, &format!("waf-rust finish: {error}")).ok();
             }
             let interruption = tx.interruption();
+            let would_be_interruption = tx.would_be_interruption();
             let rule_id = tx
                 .matched_rules()
                 .iter()
@@ -221,10 +248,14 @@ impl Context for Stream {
                         && ![949110, 959100].contains(&matched.rule_id())
                 })
                 .map_or_else(
-                    || interruption.map_or(0, |item| item.rule_id),
+                    || {
+                        interruption
+                            .or(would_be_interruption)
+                            .map_or(0, |item| item.rule_id)
+                    },
                     |matched| matched.rule_id(),
                 );
-            if (rule_id != 0 || interruption.is_some())
+            if (rule_id != 0 || interruption.is_some() || would_be_interruption.is_some())
                 && !self.route_namespace.is_empty()
                 && !self.authority.is_empty()
             {
@@ -391,7 +422,13 @@ impl HttpContext for Stream {
         if action == Action::Pause {
             return action;
         }
-        if end_of_stream {
+        if end_of_stream
+            || !self.tx.as_ref().is_some_and(|tx| {
+                tx.response_body_access()
+                    && tx.is_response_body_processable()
+                    && tx.rule_engine() != RuleEngineStatus::Off
+            })
+        {
             self.response_body(0)
         } else {
             action
@@ -399,8 +436,15 @@ impl HttpContext for Stream {
     }
 
     fn on_http_response_body(&mut self, body_size: usize, end_of_stream: bool) -> Action {
-        if self.disabled {
+        if self.disabled || self.response_done {
             return Action::Continue;
+        }
+        if self
+            .tx
+            .as_ref()
+            .is_some_and(|tx| tx.rule_engine() == RuleEngineStatus::DetectionOnly)
+        {
+            return self.observe_response_body(body_size, end_of_stream);
         }
         if body_size > 1024 * 1024 {
             return Self::refuse(502);
@@ -415,6 +459,32 @@ impl HttpContext for Stream {
 #[cfg(test)]
 mod event_tests {
     use super::packet_summary;
+
+    #[test]
+    fn registry_auth_attack_is_observed() {
+        let policies = super::config::compile_policies(
+            br#"{"useCRS":true,"engineMode":"DetectionOnly","paranoiaLevel":1}"#,
+        )
+        .unwrap();
+        let mut tx = policies.default.unwrap().new_transaction();
+        tx.process_uri(
+            b"/zpk/v2/registry/auth?scope=repository%3Aapp%2Fr_tet1%3Apull&service=docker-registry",
+            "GET",
+            "HTTP/2.0",
+        );
+        tx.add_request_header("Host", b"zpk.fan.b2.sz.w7.com");
+        assert!(tx.process_request_headers().is_none());
+        assert!(tx.process_request_body(&[]).is_none());
+        assert!(tx.interruption().is_none());
+        assert_eq!(
+            tx.would_be_interruption().map(|item| item.rule_id),
+            Some(949110)
+        );
+        assert!(tx
+            .matched_rules()
+            .iter()
+            .any(|matched| matched.rule_id() == 932260));
+    }
 
     #[test]
     fn packet_summary_omits_sensitive_headers_and_body() {
