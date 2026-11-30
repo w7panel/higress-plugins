@@ -6,7 +6,7 @@
 
 - Wasm 源码和固定版本 CRS 在 `wasm/`；CRS 上游提交 `e03a4f6dabc7a30ebd8c52c97d28a154f590a48f`，原许可证保留于 `wasm/CRS-LICENSE`。Higress 原插件代码许可证见 `wasm/HIGRESS-LICENSE`。
 - `python3 ui/scripts/generate_catalog.py --check` 核对 627 条规则、21 个检测 conf 的清单与中文名称映射；映射缺 ID、缺中文名称、重复 ID 或清单过期时失败。中文名称按 CRS 检测消息逐条整理，原始英文 `message` 保留供逐条核对；界面按通用规则、业务规则、补充规则分段，再按 conf 折叠显示检测规则，可逐条开关。规则名称后仅展示“含请求体”“含响应体”标签。
-- 全局与域名配置使用扁平字段，不再写入嵌套 `policy` 或 `overrides`。防护开关开启后可选择拦截、观察、维护模式及 PL1–PL4；请求头和响应头始终检查，请求体与响应体检查可单独开启。域名关闭防护开关写入 `configDisable: true`，该域名不走全局配置；勾选并确认“跟随全局”后保存会清理其 Ingress 独立配置。通用规则默认开启，业务规则和补充规则默认关闭；显式开关优先。全局的补充规则写入 `supplementalRules`，在系统规则的“补充防护”类别逐条控制；误报处理规则写入 `customRules`，只能从防护日志创建。规则 ID 从 1000000 起。
+- 全局与域名配置使用扁平字段，不再写入嵌套 `policy` 或 `overrides`。界面采用 hash 路由：创始人端有“防护配置”“补充规则”“误报处理”“防护日志”四个页面，普通用户端无“补充规则”页面。防护开关开启后可选择拦截、观察、维护模式及 PL1–PL4；请求头和响应头始终检查，请求体与响应体检查可单独开启。域名关闭防护开关写入 `configDisable: true`，该域名不走全局配置；勾选并确认“跟随全局”后保存会清理其 Ingress 独立配置。通用规则默认开启，业务规则和补充规则默认关闭；显式开关优先。全局的补充规则写入 `supplementalRules`，在系统规则的“补充防护”类别逐条控制；误报处理规则写入 `customRules`，只能从防护日志创建。规则 ID 从 1000000 起。
 - `VERSION=<版本> make build-image` 默认使用 mise Rust 1.99.1 构建 `ccr.ccs.tencentyun.com/afan-public/w7panel-waf:<版本>`；`make push-image` 推送，`build-rust-image` 和 `push-rust-image` 是同一入口。先按 `wasm-rust/README.md` 安装 Rust WASM target。需要构建 Go 对照版时显式运行 `make build-go-image` 或 `make push-go-image`，使用 Higress Go 1.24.4、Coraza 3.3.3、`no_fs_access` 标签和 `https://goproxy.cn,direct` 模块镜像。`make build-helm` 生成默认停用、默认引用 Rust 镜像的 WasmPlugin Chart。新资源默认 PL1、On，旧策略不迁移。升级已有 Helm release 前，先核对 Chart 中包含的全部资源。
 - 发布顺序：先构建并推送 Wasm，备份原 WasmPlugin YAML，保持 `defaultConfigDisable: true` 与 `matchRules: []` 切换 OCI 地址和清空旧配置；再发布 WAF 前端，最后发布移除旧 WAF 路由的面板。仅在受控测试窗口启用规则，资源或请求异常时立即回滚，结束后恢复原配置。
 

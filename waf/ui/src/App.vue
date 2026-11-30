@@ -1,125 +1,9 @@
 <template>
   <main class="waf-page">
-    <section class="settings">
-      <div class="setting-row">
-        <strong>防护开关</strong>
-        <div class="protection-controls">
-          <a-switch :model-value="active.enabled" :disabled="followingGlobal" checked-text="开启" unchecked-text="关闭" @change="setEnabled" />
-          <a-popconfirm v-if="scope === 'rule'" :popup-visible="confirmFollowVisible" content="勾选后将清理当前域名配置并跟随全局，是否确认？" @ok="confirmFollowingGlobal" @cancel="confirmFollowVisible = false">
-            <a-checkbox :model-value="followingGlobal" @change="setFollowingGlobal">跟随全局</a-checkbox>
-          </a-popconfirm>
-        </div>
-      </div>
-      <div class="setting-row">
-        <strong>防护模式</strong>
-        <a-radio-group :model-value="effective.protectionMode" :disabled="followingGlobal || !active.enabled" @change="value => active.protectionMode = value">
-          <a-radio value="custom">拦截模式<small>发现攻击后拦截并记录</small></a-radio>
-          <a-radio value="observe">观察模式<small>只记录攻击事件</small></a-radio>
-          <a-radio value="maintenance">维护模式<small>返回站点维护页面</small></a-radio>
-        </a-radio-group>
-      </div>
-      <div class="setting-row">
-        <strong>防护强度</strong>
-        <a-radio-group :model-value="effective.paranoiaLevel" :disabled="followingGlobal || !active.enabled" @change="value => active.paranoiaLevel = value">
-          <a-radio v-for="(label, index) in ['平衡', '增强', '严格', '极限']" :key="index" :value="index + 1">{{ label }}（PL{{ index + 1 }}）</a-radio>
-        </a-radio-group>
-      </div>
-      <div class="setting-row">
-        <strong>过滤强度</strong>
-        <div class="filters">
-          <a-checkbox :model-value="true" disabled>请求头</a-checkbox>
-          <a-checkbox :model-value="true" disabled>响应头</a-checkbox>
-          <a-checkbox :model-value="effective.requestBodyAccess" :disabled="followingGlobal || !active.enabled" @change="value => active.requestBodyAccess = value">请求体</a-checkbox>
-          <a-checkbox :model-value="effective.responseBodyAccess" :disabled="followingGlobal || !active.enabled" @change="value => active.responseBodyAccess = value">响应体</a-checkbox>
-        </div>
-      </div>
-      <div class="summary">当前状态：<strong :class="effective.enabled ? 'on' : 'off'">{{ effective.enabled ? '开启防护' : '关闭防护' }}</strong>
-        <span>已启用防护规则：{{ enabledRuleCount }} 条</span><span>已启用误报处理规则：{{ enabledExceptionCount }} 条</span>
-      </div>
-    </section>
-
-    <a-tabs v-model:active-key="tab">
-      <a-tab-pane key="system" title="系统规则">
-        <section v-for="section in sections" :key="section" class="rule-section">
-          <h3>{{ section === '补充规则' ? '其他规则' : section }}</h3>
-          <a-table :columns="categoryColumns" :data="categories.filter(item => item.section === section)" row-key="name" :pagination="false" :expandable="{ width: 48 }">
-            <template #categoryEnabled="{ record }"><span @click.stop><a-switch :model-value="record.enabled" :disabled="followingGlobal || !active.enabled" @change="value => setCategory(record.name, value)" /></span></template>
-            <template #expand-row="{ record }">
-              <a-table :columns="ruleColumns" :data="categoryRules(record.name)" row-key="id" :pagination="false" :show-header="false">
-                <template #ruleName="{ record: rule }"><span>{{ rule.nameZh }}</span><a-tag v-if="rule.filterTypes?.includes('含请求体')" color="arcoblue" class="filter-tag" size="small">含请求体</a-tag><a-tag v-if="rule.filterTypes?.includes('含响应体')" color="arcoblue" class="filter-tag" size="small">含响应体</a-tag></template>
-                <template #ruleEnabled="{ record: rule }"><a-switch type="line" :model-value="ruleEnabled(rule.id)" :disabled="followingGlobal || !active.enabled || !categoryEnabled(record.name)" @change="value => setRule(rule.id, value)" /></template>
-              </a-table>
-            </template>
-          </a-table>
-        </section>
-      </a-tab-pane>
-      <a-tab-pane key="supplemental" title="补充规则">
-        <a-button v-if="scope === 'global'" :disabled="!!draft" @click="startDraft">添加规则</a-button>
-        <a-table :columns="supplementalColumns" :data="global.supplementalRules" row-key="id" :pagination="false">
-          <template #rule="{ record }"><code>{{ record.rule }}</code></template>
-          <template #action="{ record }">
-            <template v-if="scope === 'global'"><a-link @click="editSupplemental(record)">编辑</a-link><a-link status="danger" @click="removeSupplemental(record.id)">删除</a-link></template>
-          </template>
-        </a-table>
-        <div v-if="draft && scope === 'global'" class="draft">
-          <a-input-number v-model="draft.id" :min="1000000" :precision="0" :disabled="draft.editing" placeholder="规则 ID" />
-          <a-input v-model="draft.name" placeholder="规则名称" />
-          <a-textarea v-model="draft.rule" :auto-size="{ minRows: 3, maxRows: 8 }" placeholder='SecRule REQUEST_URI "@streq /admin" "id:1000000,phase:1,deny"' />
-          <a-space><a-button type="primary" @click="saveSupplemental">确定</a-button><a-button @click="draft = null">取消</a-button></a-space>
-        </div>
-      </a-tab-pane>
-      <a-tab-pane key="exceptions" title="误报处理">
-        <a-alert type="info">从防护日志的“误报处理”添加规则；此处可开启、关闭或删除。</a-alert>
-        <a-table :columns="exceptionColumns" :data="active.customRules" row-key="id" :pagination="false">
-          <template #enabled="{ record }"><a-switch :model-value="record.enabled !== false" :disabled="followingGlobal || !active.enabled" @change="value => record.enabled = value" /></template>
-          <template #action="{ record }"><a-link status="danger" :disabled="followingGlobal || !active.enabled" @click="active.customRules = active.customRules.filter(item => item.id !== record.id)">删除</a-link></template>
-        </a-table>
-      </a-tab-pane>
-      <a-tab-pane key="logs" title="防护日志">
-        <a-spin v-if="checkingMetrics" tip="正在检查流量监测应用" />
-        <a-alert v-else-if="metricsError" type="error">{{ metricsError }} <a-link @click="loadLogs">重试</a-link></a-alert>
-        <a-alert v-else-if="!hasMetrics" type="warning">未安装流量监测应用。<a-link @click="installTraffic">去安装</a-link></a-alert>
-        <template v-else>
-          <a-alert type="info" class="log-note">报文只展示脱敏头摘要和状态；查询参数与报文体不采集。</a-alert>
-          <div class="log-filters">
-            <a-range-picker v-model="logRange" show-time value-format="YYYY-MM-DD HH:mm:ss" :placeholder="['开始时间', '结束时间']" />
-            <a-input v-if="scope === 'global'" v-model="logDomain" placeholder="域名" allow-clear />
-            <a-input v-model="logPath" placeholder="路径关键词" allow-clear @press-enter="searchLogs" />
-            <a-input v-model="logStatus" placeholder="状态码，如 403" allow-clear @press-enter="searchLogs" />
-            <a-button type="primary" :loading="loadingLogs" @click="searchLogs">查询</a-button>
-            <a-button :loading="loadingLogs" @click="loadLogs">刷新</a-button>
-            <span>自动刷新 <a-switch v-model="autoRefresh" /></span>
-          </div>
-          <p class="log-note">默认查询最近一小时；自定义时间范围最长 30 天。</p>
-          <a-tabs v-model:active-key="logView">
-            <a-tab-pane key="events" title="攻击事件">
-              <a-table :columns="eventColumns" :data="logs" row-key="key" :loading="loadingLogs" :pagination="false">
-                <template #request="{ record }"><div>{{ record.domain }}{{ record.path }}</div><small>{{ record.method || '—' }}　{{ record.status || '—' }}</small></template>
-              </a-table>
-            </a-tab-pane>
-            <a-tab-pane key="logs" title="攻击日志">
-              <a-table :columns="logColumns" :data="logs" row-key="key" :loading="loadingLogs" :pagination="false" :expandable="{}">
-                <template #request="{ record }"><div>{{ record.domain }}{{ record.path }}</div><small>{{ record.method || '—' }}　{{ record.status || '—' }}</small></template>
-                <template #action="{ record }"><a-link @click="openDetail(record)">误报处理</a-link></template>
-                <template #expand-row="{ record }"><div>请求方法：{{ record.method || '—' }}　时间：{{ record.time }}　域名：{{ record.domain }}　路径：{{ record.path }}　状态码：{{ record.status }}</div><p>请求报文</p><pre>{{ record.requestRaw || '未采集' }}</pre><p>响应报文</p><pre>{{ record.responseRaw || '未采集' }}</pre></template>
-              </a-table>
-            </a-tab-pane>
-          </a-tabs>
-          <div class="log-pagination"><a-button :disabled="logPage <= 1 || loadingLogs" @click="changeLogPage(-1)">上一页</a-button><span>第 {{ logPage }} 页</span><a-button :disabled="!logHasMore || loadingLogs" @click="changeLogPage(1)">下一页</a-button></div>
-        </template>
-      </a-tab-pane>
-    </a-tabs>
-    <div v-if="tab !== 'logs'" class="actions"><a-button type="primary" :loading="saving" @click="save">保存配置</a-button></div>
-
-    <a-modal v-model:visible="detailVisible" title="误报处理" :footer="false" width="760px">
-      <template v-if="detail">
-        <p>来源 IP：{{ detail.sourceIp || '未采集' }} <a-button size="mini" :disabled="!canHandleDetail || !detail.sourceIp" @click="addException('ip')">按来源 IP 加白</a-button></p>
-        <p>请求地址：{{ detail.domain }}{{ detail.path }} <a-button size="mini" :disabled="!canHandleDetail || !detail.path" @click="addException('path')">按路径加白</a-button></p>
-        <p>规则 ID：{{ detail.ruleId || '未采集' }} <a-button size="mini" :disabled="!canHandleDetail" @click="addException('disable')">禁用规则</a-button></p>
-        <p>请求报文</p><pre>{{ detail.requestRaw || '未采集' }}</pre>
-        <p>响应报文</p><pre>{{ detail.responseRaw || '未采集' }}</pre>
-      </template>
-    </a-modal>
+    <nav class="page-nav" aria-label="WAF 页面">
+      <a v-for="item in visiblePages" :key="item.path" :href="`#/${item.path}`" :class="{ selected: page === item.path }" :aria-current="page === item.path ? 'page' : undefined">{{ item.label }}</a>
+    </nav>
+    <component :is="currentPageComponent" :model="pageModel" />
   </main>
 </template>
 
@@ -127,15 +11,22 @@
 import { loadWafConfig, saveWafConfig, SUPPLEMENTAL_CATEGORY } from './backend.mjs'
 import { replaceRuleId, validateCustomRules } from './rules.mjs'
 import { fetchWafLogs, openTrafficInstall, trafficInstalled } from './logs.mjs'
+import { pageFromHash } from './route.mjs'
+import ProtectionPage from './pages/ProtectionPage.vue'
+import SupplementalPage from './pages/SupplementalPage.vue'
+import ExceptionsPage from './pages/ExceptionsPage.vue'
+import LogsPage from './pages/LogsPage.vue'
 
 const props = () => window.$wujie?.props || {}
 const copy = value => structuredClone(value)
 const empty = () => ({ enabled: false, protectionMode: 'custom', paranoiaLevel: 1, requestBodyAccess: false, responseBodyAccess: false, categories: {}, ruleStates: {}, supplementalRules: [], customRules: [] })
+const pageLinks = [{ path: 'protection', label: '防护配置' }, { path: 'supplemental', label: '补充规则' }, { path: 'exceptions', label: '误报处理' }, { path: 'logs', label: '防护日志' }]
 
 export default {
+  components: { ProtectionPage, SupplementalPage, ExceptionsPage, LogsPage },
   data() {
     return {
-      scope: 'global', domain: '', tab: 'system', global: empty(), own: empty(), confirmFollowVisible: false, systemRules: [], baseCategories: [], sections: ['通用规则', '业务规则', '补充规则'],
+      scope: 'global', domain: '', page: 'protection', global: empty(), own: empty(), confirmFollowVisible: false, systemRules: [], baseCategories: [], sections: ['通用规则', '业务规则', '补充规则'],
       draft: null, detail: null, detailVisible: false, logs: [], saving: false, loadingLogs: false, checkingMetrics: false, hasMetrics: false, metricsError: '',
       logView: 'events', logPage: 1, logHasMore: false, logRange: [], logDomain: '', logPath: '', logStatus: '', autoRefresh: false, logTimer: null, logRequest: 0,
       categoryColumns: [{ title: 'ID', width: 110 }, { title: '防护名称', dataIndex: 'titleZh' }, { title: '严格程度', width: 100 }, { title: '状态', slotName: 'categoryEnabled', width: 130 }],
@@ -147,6 +38,9 @@ export default {
     }
   },
   computed: {
+    pageModel() { return this },
+    currentPageComponent() { return { protection: 'ProtectionPage', supplemental: 'SupplementalPage', exceptions: 'ExceptionsPage', logs: 'LogsPage' }[this.page] },
+    visiblePages() { return pageLinks.filter(item => this.scope === 'global' || item.path !== 'supplemental') },
     active() { return this.scope === 'rule' ? this.own : this.global },
     followingGlobal() { return this.scope === 'rule' && this.own.followingGlobal },
     effective() { return this.followingGlobal ? this.global : this.active },
@@ -159,14 +53,24 @@ export default {
     },
     enabledExceptionCount() { return this.effective.enabled ? this.effective.customRules.filter(rule => rule.enabled !== false).length : 0 },
   },
-  created() { this.load() },
+  created() {
+    this.scope = props().configScope === 'rule' ? 'rule' : 'global'
+    this.syncPage()
+    this.load()
+  },
+  mounted() { window.addEventListener('hashchange', this.syncPage) },
   watch: {
-    tab(value) { if (value === 'logs') { this.loadLogs(); this.syncLogTimer() } else { this.logRequest++; this.syncLogTimer() } },
-    logView() { this.logPage = 1; if (this.tab === 'logs') this.loadLogs() },
+    page(value) { if (value === 'logs') { this.loadLogs(); this.syncLogTimer() } else { this.detailVisible = false; this.logRequest++; this.syncLogTimer() } },
+    logView() { this.logPage = 1; if (this.page === 'logs') this.loadLogs() },
     autoRefresh() { this.syncLogTimer() },
   },
-  beforeUnmount() { if (this.logTimer) clearInterval(this.logTimer) },
+  beforeUnmount() { window.removeEventListener('hashchange', this.syncPage); if (this.logTimer) clearInterval(this.logTimer) },
   methods: {
+    syncPage() {
+      const page = pageFromHash(window.location.hash, this.scope)
+      this.page = page
+      if (window.location.hash !== `#/${page}`) window.location.hash = `/${page}`
+    },
     setEnabled(value) { this.active.enabled = value },
     setFollowingGlobal(value) {
       if (value) this.confirmFollowVisible = true
@@ -202,6 +106,7 @@ export default {
       const context = props()
       this.scope = context.configScope === 'rule' ? 'rule' : 'global'
       this.domain = context.domain || ''
+      this.syncPage()
       try {
         const data = await loadWafConfig(context)
         this.global = data.global
@@ -224,7 +129,7 @@ export default {
     changeLogPage(delta) { this.logPage += delta; this.loadLogs() },
     syncLogTimer() {
       if (this.logTimer) clearInterval(this.logTimer)
-      this.logTimer = this.autoRefresh && this.tab === 'logs' ? setInterval(() => { if (!this.loadingLogs) this.loadLogs() }, 30000) : null
+      this.logTimer = this.autoRefresh && this.page === 'logs' ? setInterval(() => { if (!this.loadingLogs) this.loadLogs() }, 30000) : null
     },
     async loadLogs() {
       const request = ++this.logRequest
@@ -292,6 +197,11 @@ export default {
 <style>
 * { box-sizing: border-box; }
 body { margin: 0; color: #1d2129; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+.page-nav { display: flex; gap: 24px; overflow-x: auto; border-bottom: 1px solid #e5e6eb; margin-bottom: 20px; }
+.page-nav a { flex: none; padding: 12px 4px; color: #4e5969; text-decoration: none; border-bottom: 2px solid transparent; }
+.page-nav a:hover, .page-nav a.selected { color: rgb(var(--primary-6)); }
+.page-nav a.selected { border-bottom-color: rgb(var(--primary-6)); font-weight: 600; }
+.page-nav a:focus-visible { outline: 2px solid rgb(var(--primary-6)); outline-offset: -2px; }
 .settings { padding: 16px; border: 1px solid #e5e6eb; border-radius: 8px; background: #f7f8fa; margin-bottom: 16px; }
 .setting-row { display: grid; grid-template-columns: 110px 1fr; gap: 16px; padding: 12px 0; border-bottom: 1px solid #e5e6eb; }
 .setting-row .arco-radio-group { display: flex; flex-wrap: wrap; gap: 10px 24px; }
