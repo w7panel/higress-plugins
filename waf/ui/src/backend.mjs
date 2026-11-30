@@ -47,10 +47,11 @@ function globalPolicy(plugin) {
   }
 }
 
-function domainPolicy(config, enabled, global) {
+function domainPolicy(config, enabled, global, followingGlobal = false) {
   const source = config || {}
   return {
     enabled,
+    followingGlobal,
     protectionMode: modeOf(source),
     paranoiaLevel: source.paranoiaLevel ?? global.paranoiaLevel,
     requestBodyAccess: source.requestBodyAccess ?? global.requestBodyAccess,
@@ -101,7 +102,7 @@ export async function loadWafConfig(props) {
   const plugin = await k8s(props, pluginPath)
   const global = globalPolicy(plugin)
   const rule = (plugin.spec?.matchRules || [])[findRule(plugin.spec?.matchRules || [], target)]
-  return { global, overrides: domainPolicy(rule?.config, rule?.configDisable !== true && !!rule, global), catalog: uiCatalog }
+  return { global, overrides: domainPolicy(rule?.config, rule?.configDisable !== true && !!rule, global, !rule), catalog: uiCatalog }
 }
 
 function removeIngress(rules, index, target) {
@@ -126,22 +127,22 @@ export async function saveWafConfig(props, input) {
       const domain = domainPolicy(rule.config, rule.configDisable !== true, global)
       const valid = new Set([...detectionIds, ...global.supplementalRules.map(item => item.id)])
       domain.ruleStates = Object.fromEntries(Object.entries(domain.ruleStates).filter(([id]) => valid.has(Number(id))))
-      rule.config = compile(global, domain)
+      rule.config = compile(global, { ...domain, enabled: true })
       rule.configDisable = !domain.enabled
     }
   } else {
     const global = globalPolicy(plugin)
     const domain = { ...input, customRules: input.customRules || [] }
     let index = findRule(rules, target)
-    if (!domain.enabled) removeIngress(rules, index, target)
+    if (domain.followingGlobal) removeIngress(rules, index, target)
     else {
-      const compiled = compile(global, domain)
+      const compiled = compile(global, { ...domain, enabled: true })
       if (index >= 0 && (rules[index].ingress.length > 1 || Object.entries(rules[index]).some(([key, value]) => !['ingress', 'config', 'configDisable'].includes(key) && Array.isArray(value) && value.length))) {
         removeIngress(rules, index, target)
         index = -1
       }
-      if (index < 0) rules.push({ ingress: [target], config: compiled, configDisable: false })
-      else { rules[index].config = compiled; rules[index].configDisable = false }
+      if (index < 0) rules.push({ ingress: [target], config: compiled, configDisable: !domain.enabled })
+      else { rules[index].config = compiled; rules[index].configDisable = !domain.enabled }
     }
   }
   await k8s(props, pluginPath, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(plugin) })

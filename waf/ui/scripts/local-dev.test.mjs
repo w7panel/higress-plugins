@@ -68,19 +68,50 @@ test('flat global config saves without a nested policy and keeps independent dom
   assert.equal(env.plugin.spec.defaultConfig.engineMode, 'DetectionOnly')
 })
 
-test('domain close removes only its ingress from a shared match rule', async () => {
+test('domain close disables only its ingress and following global removes the override', async () => {
   const env = mock({ spec: { defaultConfigDisable: false, defaultConfig: compile(base()), matchRules: [
     { ingress: ['default/site', 'default/other'], config: compile(base()), configDisable: false },
   ] } })
   env.props.configScope = 'rule'
   const loaded = await loadWafConfig(env.props)
   assert.equal(loaded.overrides.enabled, true)
+  assert.equal(loaded.overrides.followingGlobal, false)
   loaded.overrides.enabled = false
   await saveWafConfig(env.props, loaded.overrides)
   assert.deepEqual(env.plugin.spec.matchRules[0].ingress, ['default/other'])
-  assert.equal(env.plugin.spec.matchRules.length, 1)
+  assert.equal(env.plugin.spec.matchRules[1].configDisable, true)
+  assert.deepEqual(env.plugin.spec.matchRules[1].ingress, ['default/site'])
   const closed = await loadWafConfig(env.props)
   assert.equal(closed.overrides.enabled, false)
+  assert.equal(closed.overrides.followingGlobal, false)
+  closed.overrides.followingGlobal = true
+  await saveWafConfig(env.props, closed.overrides)
+  assert.equal(env.plugin.spec.matchRules.length, 1)
+  assert.deepEqual(env.plugin.spec.matchRules[0].ingress, ['default/other'])
+  const following = await loadWafConfig(env.props)
+  assert.equal(following.overrides.followingGlobal, true)
+})
+
+test('disabled domain keeps its own policy across global saves and can be re-enabled', async () => {
+  const global = base()
+  const env = mock({ spec: { defaultConfigDisable: false, defaultConfig: compile(global), matchRules: [] } })
+  env.props.configScope = 'rule'
+  const domain = { ...base(), enabled: false, followingGlobal: false, paranoiaLevel: 3, responseBodyAccess: true }
+  await saveWafConfig(env.props, domain)
+  assert.equal(env.plugin.spec.matchRules[0].configDisable, true)
+  env.props.configScope = 'global'
+  global.paranoiaLevel = 2
+  await saveWafConfig(env.props, global)
+  assert.equal(env.plugin.spec.matchRules[0].config.paranoiaLevel, 3)
+  assert.equal(env.plugin.spec.matchRules[0].config.responseBodyAccess, true)
+  env.props.configScope = 'rule'
+  const loaded = await loadWafConfig(env.props)
+  assert.equal(loaded.overrides.enabled, false)
+  assert.equal(loaded.overrides.followingGlobal, false)
+  loaded.overrides.enabled = true
+  await saveWafConfig(env.props, loaded.overrides)
+  assert.equal(env.plugin.spec.matchRules[0].configDisable, false)
+  assert.equal(env.plugin.spec.matchRules[0].config.paranoiaLevel, 3)
 })
 
 test('supplemental rules default off globally and can be enabled on one domain', async () => {
