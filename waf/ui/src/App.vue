@@ -1,8 +1,5 @@
 <template>
   <main class="waf-page">
-    <nav class="page-nav" aria-label="WAF 页面">
-      <a v-for="item in visiblePages" :key="item.path" :href="`#/${item.path}`" :class="{ selected: page === item.path }" :aria-current="page === item.path ? 'page' : undefined">{{ item.label }}</a>
-    </nav>
     <component :is="currentPageComponent" :model="pageModel" />
   </main>
 </template>
@@ -20,7 +17,6 @@ import LogsPage from './pages/LogsPage.vue'
 const props = () => window.$wujie?.props || {}
 const copy = value => structuredClone(value)
 const empty = () => ({ enabled: false, protectionMode: 'custom', paranoiaLevel: 1, requestBodyAccess: false, responseBodyAccess: false, categories: {}, ruleStates: {}, supplementalRules: [], customRules: [] })
-const pageLinks = [{ path: 'protection', label: '防护配置' }, { path: 'supplemental', label: '补充规则' }, { path: 'exceptions', label: '误报处理' }, { path: 'logs', label: '防护日志' }]
 
 export default {
   components: { ProtectionPage, SupplementalPage, ExceptionsPage, LogsPage },
@@ -40,7 +36,6 @@ export default {
   computed: {
     pageModel() { return this },
     currentPageComponent() { return { protection: 'ProtectionPage', supplemental: 'SupplementalPage', exceptions: 'ExceptionsPage', logs: 'LogsPage' }[this.page] },
-    visiblePages() { return pageLinks.filter(item => this.scope === 'global' || item.path !== 'supplemental') },
     active() { return this.scope === 'rule' ? this.own : this.global },
     followingGlobal() { return this.scope === 'rule' && this.own.followingGlobal },
     effective() { return this.followingGlobal ? this.global : this.active },
@@ -197,11 +192,6 @@ export default {
 <style>
 * { box-sizing: border-box; }
 body { margin: 0; color: #1d2129; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
-.page-nav { display: flex; gap: 24px; overflow-x: auto; border-bottom: 1px solid #e5e6eb; margin-bottom: 20px; }
-.page-nav a { flex: none; padding: 12px 4px; color: #4e5969; text-decoration: none; border-bottom: 2px solid transparent; }
-.page-nav a:hover, .page-nav a.selected { color: rgb(var(--primary-6)); }
-.page-nav a.selected { border-bottom-color: rgb(var(--primary-6)); font-weight: 600; }
-.page-nav a:focus-visible { outline: 2px solid rgb(var(--primary-6)); outline-offset: -2px; }
 .settings { padding: 16px; border: 1px solid #e5e6eb; border-radius: 8px; background: #f7f8fa; margin-bottom: 16px; }
 .setting-row { display: grid; grid-template-columns: 110px 1fr; gap: 16px; padding: 12px 0; border-bottom: 1px solid #e5e6eb; }
 .setting-row .arco-radio-group { display: flex; flex-wrap: wrap; gap: 10px 24px; }
