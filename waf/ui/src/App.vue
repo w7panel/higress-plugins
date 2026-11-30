@@ -41,7 +41,7 @@
     <a-tabs v-model:active-key="tab">
       <a-tab-pane key="system" title="系统规则">
         <section v-for="section in sections" :key="section" class="rule-section">
-          <h3>{{ section }}</h3>
+          <h3>{{ section === '补充规则' ? '其他规则' : section }}</h3>
           <a-table :columns="categoryColumns" :data="categories.filter(item => item.section === section)" row-key="name" :pagination="false" :expandable="{}">
             <template #categoryEnabled="{ record }"><span @click.stop><a-switch :model-value="record.enabled" :disabled="followingGlobal || !active.enabled" @change="value => setCategory(record.name, value)" /></span></template>
             <template #expand-row="{ record }">
