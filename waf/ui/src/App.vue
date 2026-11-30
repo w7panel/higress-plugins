@@ -42,7 +42,7 @@
       <a-tab-pane key="system" title="系统规则">
         <section v-for="section in sections" :key="section" class="rule-section">
           <h3>{{ section === '补充规则' ? '其他规则' : section }}</h3>
-          <a-table :columns="categoryColumns" :data="categories.filter(item => item.section === section)" row-key="name" :pagination="false" :expandable="{}">
+          <a-table :columns="categoryColumns" :data="categories.filter(item => item.section === section)" row-key="name" :pagination="false" :expandable="{ width: 48 }">
             <template #categoryEnabled="{ record }"><span @click.stop><a-switch :model-value="record.enabled" :disabled="followingGlobal || !active.enabled" @change="value => setCategory(record.name, value)" /></span></template>
             <template #expand-row="{ record }">
               <a-table :columns="ruleColumns" :data="categoryRules(record.name)" row-key="id" :pagination="false" :show-header="false">
@@ -139,7 +139,7 @@ export default {
       draft: null, detail: null, detailVisible: false, logs: [], saving: false, loadingLogs: false, checkingMetrics: false, hasMetrics: false, metricsError: '',
       logView: 'events', logPage: 1, logHasMore: false, logRange: [], logDomain: '', logPath: '', logStatus: '', autoRefresh: false, logTimer: null, logRequest: 0,
       categoryColumns: [{ title: 'ID', width: 110 }, { title: '防护名称', dataIndex: 'titleZh' }, { title: '严格程度', width: 100 }, { title: '状态', slotName: 'categoryEnabled', width: 130 }],
-      ruleColumns: [{ dataIndex: 'id', width: 110 }, { slotName: 'ruleName' }, { dataIndex: 'paranoiaLevel', render: ({ record }) => record.paranoiaLevel ? `PL${record.paranoiaLevel}` : '默认', width: 100 }, { slotName: 'ruleEnabled', width: 130 }],
+      ruleColumns: [{ width: 48 }, { dataIndex: 'id', width: 110 }, { slotName: 'ruleName' }, { dataIndex: 'paranoiaLevel', render: ({ record }) => record.paranoiaLevel ? `PL${record.paranoiaLevel}` : '默认', width: 100 }, { slotName: 'ruleEnabled', width: 130 }],
       supplementalColumns: [{ title: '规则 ID', dataIndex: 'id', width: 120 }, { title: '规则名称', dataIndex: 'name' }, { title: 'SecRule', slotName: 'rule' }, { title: '操作', slotName: 'action', width: 130 }],
       exceptionColumns: [{ title: '规则 ID', dataIndex: 'id', width: 110 }, { title: '处理方式', dataIndex: 'name' }, { title: '规则内容', dataIndex: 'rule' }, { title: '启用', slotName: 'enabled', width: 90 }, { title: '操作', slotName: 'action', width: 90 }],
       logColumns: [{ title: '源 IP', dataIndex: 'sourceIp' }, { title: '请求信息', slotName: 'request' }, { title: '拦截规则', dataIndex: 'ruleId' }, { title: '拦截次数', dataIndex: 'count' }, { title: '拦截动作', dataIndex: 'action', render: ({ record }) => record.action === 'block' ? '拦截' : '观察' }, { title: '开始时间', dataIndex: 'time' }, { title: '操作', slotName: 'action' }],
