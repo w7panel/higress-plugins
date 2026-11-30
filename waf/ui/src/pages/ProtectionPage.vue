@@ -45,7 +45,7 @@
             <template #expand-row="{ record }">
               <a-table :columns="model.ruleColumns" :data="model.categoryRules(record.name)" row-key="id" :pagination="false" :show-header="false">
                 <template #ruleName="{ record: rule }"><span>{{ rule.nameZh }}</span><a-tag v-if="rule.filterTypes?.includes('含请求体')" color="arcoblue" class="filter-tag" size="small">含请求体</a-tag><a-tag v-if="rule.filterTypes?.includes('含响应体')" color="arcoblue" class="filter-tag" size="small">含响应体</a-tag></template>
-                <template #ruleEnabled="{ record: rule }"><a-switch type="line" :model-value="model.ruleEnabled(rule.id)" :disabled="model.followingGlobal || !model.active.enabled || !model.categoryEnabled(record.name)" @change="value => model.setRule(rule.id, value)" /></template>
+                <template #ruleEnabled="{ record: rule }"><a-switch type="line" :model-value="model.categoryEnabled(record.name) && model.ruleEnabled(rule.id)" :disabled="model.followingGlobal || !model.active.enabled || !model.categoryEnabled(record.name)" @change="value => model.setRule(rule.id, value)" /></template>
               </a-table>
             </template>
           </a-table>
