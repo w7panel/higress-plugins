@@ -29,6 +29,7 @@ export default {
       ruleColumns: [{ width: 48 }, { slotName: 'ruleName' }, { dataIndex: 'paranoiaLevel', render: ({ record }) => record.paranoiaLevel ? `PL${record.paranoiaLevel}` : '-', width: 100 }, { slotName: 'ruleEnabled', width: 130 }],
       supplementalColumns: [{ title: '规则 ID', dataIndex: 'id', width: 120 }, { title: '规则名称', dataIndex: 'name' }, { title: 'SecRule', slotName: 'rule' }, { title: '操作', slotName: 'action', width: 130 }],
       exceptionColumns: [{ title: '规则 ID', dataIndex: 'id', width: 110 }, { title: '处理方式', dataIndex: 'name' }, { title: '规则内容', dataIndex: 'rule' }, { title: '启用', slotName: 'enabled', width: 90 }, { title: '操作', slotName: 'action', width: 90 }],
+      disabledRuleColumns: [{ title: '规则 ID', dataIndex: 'id', width: 110 }, { title: '规则名称', dataIndex: 'name' }, { title: '操作', slotName: 'action', width: 110 }],
       logColumns: [{ title: '源 IP', dataIndex: 'sourceIp' }, { title: '请求信息', slotName: 'request' }, { title: '触发规则', dataIndex: 'ruleId' }, { title: '处理动作', dataIndex: 'action', render: ({ record }) => record.action === 'block' ? '拦截' : '观察' }, { title: '攻击时间', dataIndex: 'time' }, { title: '操作', slotName: 'action' }],
       eventColumns: [{ title: '源 IP', dataIndex: 'sourceIp' }, { title: '请求信息', slotName: 'request' }, { title: '触发规则', slotName: 'rules' }, { title: '攻击次数', dataIndex: 'attacks' }, { title: '持续时间', dataIndex: 'duration' }, { title: '开始时间', dataIndex: 'startTime' }],
     }
@@ -47,6 +48,7 @@ export default {
         this.global.supplementalRules.filter(rule => this.categoryEnabled(SUPPLEMENTAL_CATEGORY) && this.ruleEnabled(rule.id)).length
     },
     enabledExceptionCount() { return this.effective.enabled ? this.effective.customRules.filter(rule => rule.enabled !== false).length : 0 },
+    disabledRules() { return this.scope === 'rule' ? Object.entries(this.own.ruleStates).filter(([, enabled]) => enabled === false).map(([id]) => ({ id: Number(id), name: this.ruleNames([id]) || '未知规则' })) : [] },
   },
   created() {
     this.scope = props().configScope === 'rule' ? 'rule' : 'global'
@@ -213,7 +215,7 @@ export default {
         }
         await saveWafConfig(target, own)
         this.detailVisible = false
-        this.$message.success('误报处理已保存')
+        this.$message.success(kind === 'disable' ? `已在当前域名禁用规则 ${ruleId}` : `已在当前域名为指定${kind === 'ip' ? '来源 IP' : '路径'}跳过规则 ${ruleId}；其他规则仍会生效`)
         if (this.scope === 'rule') await this.load()
       } catch (error) { this.$message.error(error.message || '误报处理保存失败') }
     },

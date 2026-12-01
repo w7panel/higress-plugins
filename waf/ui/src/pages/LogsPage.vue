@@ -44,8 +44,9 @@
   </section>
   <a-modal v-model:visible="model.detailVisible" title="误报处理" :footer="false" width="760px" :render-to-body="!!hostDrawer" :popup-container="hostDrawer || undefined">
     <template v-if="model.detail">
-      <p>来源 IP：{{ model.detail.sourceIp || '未采集' }} <a-link :disabled="!model.canHandleDetail || !model.detail.sourceIp" @click="model.addException('ip')">按来源 IP 加白</a-link></p>
-      <p>请求地址：{{ model.detail.domain }}{{ model.detail.path }} <a-link :disabled="!model.canHandleDetail || !model.detail.path" @click="model.addException('path')">按路径加白</a-link></p>
+      <p>IP 和路径例外只跳过规则 {{ model.detail.ruleId || '—' }}，其他防护规则仍会生效。</p>
+      <p>来源 IP：{{ model.detail.sourceIp || '未采集' }} <a-link :disabled="!model.canHandleDetail || !model.detail.sourceIp" @click="model.addException('ip')">按来源 IP 跳过本规则</a-link></p>
+      <p>请求地址：{{ model.detail.domain }}{{ model.detail.path }} <a-link :disabled="!model.canHandleDetail || !model.detail.path" @click="model.addException('path')">按路径跳过本规则</a-link></p>
       <p>规则 ID：{{ model.detail.ruleId || '未采集' }} <a-link :disabled="!model.canHandleDetail" @click="model.addException('disable')">禁用规则</a-link></p>
       <p>请求报文</p><pre>{{ model.detail.requestRaw || '未采集' }}</pre>
       <p>响应报文</p><pre>{{ model.detail.responseRaw || '未采集' }}</pre>

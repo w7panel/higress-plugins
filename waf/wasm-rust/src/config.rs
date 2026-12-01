@@ -446,4 +446,38 @@ mod tests {
         tx.add_request_header("Host", b"example.com");
         assert_eq!(tx.process_request_headers().unwrap().status, 403);
     }
+
+    #[test]
+    fn route_exceptions_skip_only_the_matched_global_supplemental_rule() {
+        let config = serde_json::json!({
+            "supplementalRules": [
+                {"id": 1000000, "enabled": true, "rule": "SecRule REQUEST_URI \"@streq /blocked\" \"id:1000000,phase:1,deny,status:403\""},
+                {"id": 1000002, "enabled": true, "rule": "SecRule REQUEST_URI \"@streq /other\" \"id:1000002,phase:1,deny,status:403\""}
+            ],
+            "_rules_": [
+                {"_match_route_": ["ip"], "categories": {"OTHER": true}, "customRules": [{"enabled": true, "rule": "SecRule REMOTE_ADDR \"@ipMatch 192.0.2.1\" \"id:1000001,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=1000000\""}]},
+                {"_match_route_": ["path"], "categories": {"OTHER": true}, "customRules": [{"enabled": true, "rule": "SecRule REQUEST_FILENAME \"@streq /blocked\" \"id:1000001,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=1000000\""}]},
+                {"_match_route_": ["other"], "categories": {"OTHER": true}}
+            ]
+        });
+        let policies = compile_policies(&serde_json::to_vec(&config).unwrap()).unwrap();
+        for (route, ip, path, blocked) in [
+            ("ip", "192.0.2.1", "/blocked", false),
+            ("ip", "192.0.2.2", "/blocked", true),
+            ("ip", "192.0.2.1", "/other", true),
+            ("path", "192.0.2.2", "/blocked?query=1", false),
+            ("path", "192.0.2.2", "/other", true),
+            ("other", "192.0.2.1", "/blocked", true),
+        ] {
+            let mut tx = policies.routes[route].new_transaction();
+            tx.set_remote_addr(ip);
+            tx.process_uri(path.as_bytes(), "GET", "HTTP/1.1");
+            tx.add_request_header("Host", b"example.com");
+            assert_eq!(
+                tx.process_request_headers().is_some(),
+                blocked,
+                "{route} {ip} {path}"
+            );
+        }
+    }
 }

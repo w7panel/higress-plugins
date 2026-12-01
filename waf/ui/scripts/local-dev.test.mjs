@@ -151,6 +151,14 @@ test('false-positive rule is per-domain, runs before CRS, and survives global sa
   await saveWafConfig(env.props, global)
   assert.equal(env.plugin.spec.matchRules[0].config.customRules[0].id, 1000001)
   assert.equal(env.plugin.spec.matchRules[0].config.paranoiaLevel, 1)
+  env.props.configScope = 'rule'
+  const disabled = (await loadWafConfig(env.props)).overrides
+  disabled.customRules[0].enabled = false
+  await saveWafConfig(env.props, disabled)
+  assert.equal(env.plugin.spec.matchRules[0].config.customRules[0].enabled, false)
+  disabled.customRules = []
+  await saveWafConfig(env.props, disabled)
+  assert.equal(env.plugin.spec.matchRules[0].config.customRules.length, 0)
 })
 
 test('disabling a logged supplemental rule affects only the selected domain', async () => {
@@ -170,6 +178,12 @@ test('disabling a logged supplemental rule affects only the selected domain', as
   assert.equal(env.plugin.spec.defaultConfig.supplementalRules[0].enabled, true)
   env.props.ingressName = 'other'
   assert.equal((await loadWafConfig(env.props)).overrides.followingGlobal, true)
+  env.props.ingressName = 'site'
+  const disabled = (await loadWafConfig(env.props)).overrides
+  disabled.ruleStates[1000001] = true
+  await saveWafConfig(env.props, disabled)
+  assert.equal(env.plugin.spec.matchRules[0].config.ruleStates[1000001], true)
+  assert.equal(env.plugin.spec.defaultConfig.supplementalRules[0].enabled, true)
 })
 
 test('saving rejects invalid rule IDs and Kubernetes conflicts', async () => {
