@@ -631,7 +631,7 @@
       "filterTypes": [
         "含请求体"
       ],
-      "nameZh": "尝试绕过 multipart/form-data 检查（检测 FILES、FILES_NAMES；PL1；模式 1）"
+      "nameZh": "上传文件名包含可绕过 Multipart 解析的异常字符"
     },
     {
       "id": 920160,
@@ -802,7 +802,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "Accept 请求头为空（检测 REQUEST_HEADERS、REQUEST_METHOD；PL1；模式 1）"
+      "nameZh": "Accept 请求头为空"
     },
     {
       "id": 920311,
@@ -814,7 +814,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "Accept 请求头为空（检测 REQUEST_HEADERS、REQUEST_METHOD；PL1；模式 2）"
+      "nameZh": "Accept 请求头为空"
     },
     {
       "id": 920330,
@@ -1033,7 +1033,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "HTTP 请求头违反限制策略（检测 REQUEST_HEADERS_NAMES；PL1；模式 1）"
+      "nameZh": "HTTP 请求头违反限制策略"
     },
     {
       "id": 920520,
@@ -1195,7 +1195,7 @@
       "filterTypes": [
         "含请求体"
       ],
-      "nameZh": "尝试绕过 multipart/form-data 检查（检测 FILES、FILES_NAMES；PL2；模式 2）"
+      "nameZh": "上传文件名包含引号、分号、等号或反斜杠"
     },
     {
       "id": 920451,
@@ -1207,7 +1207,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "HTTP 请求头违反限制策略（检测 REQUEST_HEADERS_NAMES；PL2；模式 2）"
+      "nameZh": "HTTP 请求头违反限制策略"
     },
     {
       "id": 920240,
@@ -1367,7 +1367,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "请求头包含不符合严格字符集的字符（检测 REQUEST_HEADERS；PL4；模式 1）"
+      "nameZh": "请求头包含严格字符集之外的字符"
     },
     {
       "id": 920275,
@@ -1379,7 +1379,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "请求头包含不符合严格字符集的字符（检测 REQUEST_HEADERS；PL4；模式 2）"
+      "nameZh": "Sec-Fetch-User 或 Sec-CH-UA-Mobile 值格式非法"
     },
     {
       "id": 920460,
@@ -1436,7 +1436,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "HTTP 响应拆分攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL1；模式 1）"
+      "nameZh": "换行后伪造响应头，疑似 HTTP 响应拆分"
     },
     {
       "id": 921130,
@@ -1449,7 +1449,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "HTTP 响应拆分攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL1；模式 2）"
+      "nameZh": "注入 HTTP 版本或 HTML 标记，疑似响应拆分"
     },
     {
       "id": 921140,
@@ -1474,7 +1474,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "请求内容包含 CR/LF，疑似 HTTP 头注入（检测 ARGS_NAMES；PL1；模式 1）"
+      "nameZh": "请求内容包含 CR/LF，疑似 HTTP 头注入"
     },
     {
       "id": 921160,
@@ -1523,7 +1523,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "Content-Type 请求头中的危险内容类型未在 MIME 类型中声明（检测 REQUEST_HEADERS；PL1；模式 1）"
+      "nameZh": "Content-Type 隐藏 JSON 或 XML 类型声明"
     },
     {
       "id": 921240,
@@ -1577,7 +1577,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "请求内容包含 CR/LF，疑似 HTTP 头注入（检测 ARGS_GET；PL2；模式 2）"
+      "nameZh": "请求内容包含 CR/LF，疑似 HTTP 头注入"
     },
     {
       "id": 921422,
@@ -1589,7 +1589,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "Content-Type 请求头中的危险内容类型未在 MIME 类型中声明（检测 REQUEST_HEADERS；PL2；模式 2）"
+      "nameZh": "Content-Type 隐藏其他危险 MIME 类型声明"
     },
     {
       "id": 921015,
@@ -1791,7 +1791,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "路径穿越攻击（/../ 或 /.../）（检测 ARGS、FILES、REQUEST_HEADERS、REQUEST_URI_RAW、XML；PL1；模式 1）"
+      "nameZh": "编码或混淆的路径穿越载荷"
     },
     {
       "id": 930110,
@@ -1804,7 +1804,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "路径穿越攻击（/../ 或 /.../）（检测 ARGS、FILES、REQUEST_HEADERS、REQUEST_URI_RAW、XML；PL1；模式 2）"
+      "nameZh": "包含 /../ 或 /.../ 的路径穿越载荷"
     },
     {
       "id": 930120,
@@ -2087,7 +2087,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "未使用规避手法的 Unix 命令注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 1）"
+      "nameZh": "未使用规避手法的 Unix 命令注入"
     },
     {
       "id": 932120,
@@ -2126,7 +2126,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "检测到 Unix Shell 表达式（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 1）"
+      "nameZh": "Unix Shell 命令替换或参数展开表达式"
     },
     {
       "id": 932140,
@@ -2152,7 +2152,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "检测到 Unix Shell 表达式（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 2）"
+      "nameZh": "Unix Shell 波浪号扩展表达式"
     },
     {
       "id": 932280,
@@ -2165,7 +2165,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "检测到 Shell 大括号展开（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 1）"
+      "nameZh": "Unix Shell 字母或数字大括号展开"
     },
     {
       "id": 932250,
@@ -2178,7 +2178,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "直接执行 Unix 命令（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 1）"
+      "nameZh": "直接执行 Unix 命令"
     },
     {
       "id": 932260,
@@ -2191,7 +2191,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "直接执行 Unix 命令（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL1；模式 2）"
+      "nameZh": "直接执行 Unix 命令"
     },
     {
       "id": 932340,
@@ -2204,7 +2204,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "无参数的 Unix 命令执行（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 1）"
+      "nameZh": "无参数的 Unix 命令执行"
     },
     {
       "id": 932330,
@@ -2217,7 +2217,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "调用 Unix Shell 历史命令（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 1）"
+      "nameZh": "调用 Unix Shell 历史命令：相对编号"
     },
     {
       "id": 932160,
@@ -2242,7 +2242,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "Shellshock 命令注入（检测 REQUEST_HEADERS、REQUEST_LINE；PL1；模式 1） CVE-2014-6271"
+      "nameZh": "Shellshock 函数定义载荷 CVE-2014-6271"
     },
     {
       "id": 932171,
@@ -2255,7 +2255,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "Shellshock 命令注入（检测 ARGS、ARGS_NAMES、FILES_NAMES；PL1；模式 2） CVE-2014-6271"
+      "nameZh": "Shellshock 函数定义载荷（含 JSON 前缀） CVE-2014-6271"
     },
     {
       "id": 932175,
@@ -2294,7 +2294,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "Windows 命令注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 1）"
+      "nameZh": "Windows 命令注入"
     },
     {
       "id": 932380,
@@ -2307,7 +2307,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "Windows 命令注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 2）"
+      "nameZh": "Windows 命令注入"
     },
     {
       "id": 932013,
@@ -2338,7 +2338,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "Windows 命令注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 3）"
+      "nameZh": "Windows AT 命令注入"
     },
     {
       "id": 932231,
@@ -2351,7 +2351,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "Unix 命令注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 1）"
+      "nameZh": "通过 source 简写命令进行 Unix 命令注入"
     },
     {
       "id": 932131,
@@ -2363,7 +2363,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "检测到 Unix Shell 表达式（检测 REQUEST_HEADERS；PL2；模式 3）"
+      "nameZh": "检测到 Unix Shell 表达式"
     },
     {
       "id": 932200,
@@ -2376,7 +2376,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "远程命令执行规避手法（检测 ARGS、ARGS_NAMES、MATCHED_VARS、REQUEST_COOKIES、REQUEST_COOKIES_NAME…；PL2；模式 1）"
+      "nameZh": "远程命令执行规避手法"
     },
     {
       "id": 932205,
@@ -2388,7 +2388,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "远程命令执行规避手法（检测 REQUEST_HEADERS；PL2；模式 2）"
+      "nameZh": "远程命令执行规避手法"
     },
     {
       "id": 932206,
@@ -2400,7 +2400,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "远程命令执行规避手法（检测 MATCHED_VARS、REQUEST_HEADERS；PL2；模式 3）"
+      "nameZh": "远程命令执行规避手法"
     },
     {
       "id": 932207,
@@ -2412,7 +2412,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "远程命令执行规避手法（检测 MATCHED_VAR、REQUEST_HEADERS；PL2；模式 4）"
+      "nameZh": "远程命令执行规避手法"
     },
     {
       "id": 932220,
@@ -2451,7 +2451,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "检测到 Shell 大括号展开（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 2）"
+      "nameZh": "Unix Shell 宽泛大括号展开"
     },
     {
       "id": 932210,
@@ -2477,7 +2477,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "检测到 Unix Shell 表达式（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL3；模式 4）"
+      "nameZh": "Unix Shell 数字波浪号扩展表达式"
     },
     {
       "id": 932300,
@@ -2490,7 +2490,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "SMTP 命令执行注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 1）"
+      "nameZh": "SMTP 会话命令注入"
     },
     {
       "id": 932310,
@@ -2503,7 +2503,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IMAP 命令执行注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 1）"
+      "nameZh": "IMAP 会话命令注入"
     },
     {
       "id": 932320,
@@ -2516,7 +2516,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "POP3 命令执行注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 1）"
+      "nameZh": "POP3 会话命令注入"
     },
     {
       "id": 932236,
@@ -2529,7 +2529,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "未使用规避手法的 Unix 命令注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 2）"
+      "nameZh": "未使用规避手法的 Unix 命令注入"
     },
     {
       "id": 932239,
@@ -2553,7 +2553,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "请求头中检测到 Unix Shell 代码（检测 REQUEST_HEADERS；PL2；模式 1）"
+      "nameZh": "请求头中检测到 Unix Shell 代码"
     },
     {
       "id": 932390,
@@ -2597,7 +2597,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "Unix 命令注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL3；模式 2）"
+      "nameZh": "更多 Unix 命令词的注入"
     },
     {
       "id": 932237,
@@ -2609,7 +2609,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "请求头中检测到 Unix Shell 代码（检测 REQUEST_FILENAME、REQUEST_HEADERS；PL3；模式 2）"
+      "nameZh": "请求头中检测到 Unix Shell 代码"
     },
     {
       "id": 932238,
@@ -2661,7 +2661,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "无参数的 Unix 命令执行（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL3；模式 2）"
+      "nameZh": "无参数的 Unix 命令执行"
     },
     {
       "id": 932301,
@@ -2674,7 +2674,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "SMTP 命令执行注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL3；模式 2）"
+      "nameZh": "SMTP DATA、QUIT 或 HELP 命令注入"
     },
     {
       "id": 932311,
@@ -2687,7 +2687,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IMAP 命令执行注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL3；模式 2）"
+      "nameZh": "IMAP CREATE 或 COPY 等命令注入"
     },
     {
       "id": 932321,
@@ -2700,7 +2700,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "POP3 命令执行注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL3；模式 2）"
+      "nameZh": "POP3 QUIT、STAT、NOOP 或 CAPA 命令注入"
     },
     {
       "id": 932331,
@@ -2713,7 +2713,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "调用 Unix Shell 历史命令（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL3；模式 2）"
+      "nameZh": "调用 Unix Shell 历史命令：重复或编号形式"
     },
     {
       "id": 932017,
@@ -2775,7 +2775,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "PHP 注入：检测到上传 PHP 脚本（检测 FILES、REQUEST_HEADERS；PL1；模式 1）"
+      "nameZh": "上传 PHP 脚本扩展名文件"
     },
     {
       "id": 933120,
@@ -2801,7 +2801,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "PHP 注入：检测到 PHP 变量（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL1；模式 1）"
+      "nameZh": "常见 PHP 预定义变量注入"
     },
     {
       "id": 933135,
@@ -2892,7 +2892,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "PHP 注入：检测到可变函数调用（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 1）"
+      "nameZh": "PHP 变量函数调用语法注入"
     },
     {
       "id": 933210,
@@ -2905,7 +2905,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "PHP 注入：检测到可变函数调用（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 2）"
+      "nameZh": "PHP 间接函数调用语法注入"
     },
     {
       "id": 933220,
@@ -2949,7 +2949,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "PHP 注入：检测到中风险函数名（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 1）"
+      "nameZh": "PHP 中风险函数调用：a–j 词组"
     },
     {
       "id": 933152,
@@ -2962,7 +2962,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "PHP 注入：检测到中风险函数名（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 2）"
+      "nameZh": "PHP 中风险函数调用：k–q 词组"
     },
     {
       "id": 933153,
@@ -2975,7 +2975,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "PHP 注入：检测到中风险函数名（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 3）"
+      "nameZh": "PHP 中风险函数调用：r–z 词组"
     },
     {
       "id": 933015,
@@ -3006,7 +3006,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "PHP 注入：检测到 PHP 变量（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL3；模式 2）"
+      "nameZh": "扩展 PHP 预定义变量注入"
     },
     {
       "id": 933161,
@@ -3032,7 +3032,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "PHP 注入：检测到上传 PHP 脚本（检测 FILES、REQUEST_HEADERS；PL3；模式 2）"
+      "nameZh": "使用双扩展名上传 PHP 脚本文件"
     },
     {
       "id": 933190,
@@ -3058,7 +3058,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "PHP 注入：检测到可变函数调用（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL3；模式 3）"
+      "nameZh": "PHP 注入：检测到可变函数调用"
     },
     {
       "id": 933017,
@@ -3370,7 +3370,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "使用 libinjection 检测到跨站脚本攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_HEA…；PL1；模式 1）"
+      "nameZh": "使用 libinjection 检测到跨站脚本攻击"
     },
     {
       "id": 941110,
@@ -3461,7 +3461,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "检测到 Node Validator 拒绝列表关键词（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 1）"
+      "nameZh": "Node Validator 拒绝列表中的脚本关键词"
     },
     {
       "id": 941190,
@@ -3474,7 +3474,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 1）"
+      "nameZh": "IE 跨站脚本过滤器：style 标签中的样式表达式"
     },
     {
       "id": 941200,
@@ -3487,7 +3487,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 2）"
+      "nameZh": "IE 跨站脚本过滤器：VML frame 的 src 属性"
     },
     {
       "id": 941210,
@@ -3513,7 +3513,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 3）"
+      "nameZh": "IE 跨站脚本过滤器：编码的 VBScript 协议"
     },
     {
       "id": 941230,
@@ -3526,7 +3526,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 4）"
+      "nameZh": "IE 跨站脚本过滤器：embed 标签的 src 或 type 属性"
     },
     {
       "id": 941240,
@@ -3539,7 +3539,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 5）"
+      "nameZh": "IE 跨站脚本过滤器：import 标签的 implementation 属性"
     },
     {
       "id": 941250,
@@ -3552,7 +3552,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 6）"
+      "nameZh": "IE 跨站脚本过滤器：meta 标签的 http-equiv 属性"
     },
     {
       "id": 941260,
@@ -3565,7 +3565,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 7）"
+      "nameZh": "IE 跨站脚本过滤器：meta 标签的 charset 属性"
     },
     {
       "id": 941270,
@@ -3578,7 +3578,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 8）"
+      "nameZh": "IE 跨站脚本过滤器：link 标签的 href 属性"
     },
     {
       "id": 941280,
@@ -3591,7 +3591,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 9）"
+      "nameZh": "IE 跨站脚本过滤器：base 标签的 href 属性"
     },
     {
       "id": 941290,
@@ -3604,7 +3604,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 10）"
+      "nameZh": "IE 跨站脚本过滤器：applet 标签"
     },
     {
       "id": 941300,
@@ -3617,7 +3617,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL1；模式 11）"
+      "nameZh": "IE 跨站脚本过滤器：object 标签的代码或数据属性"
     },
     {
       "id": 941310,
@@ -3725,7 +3725,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "使用 libinjection 检测到跨站脚本攻击（检测 REQUEST_FILENAME、REQUEST_HEADERS；PL2；模式 2）"
+      "nameZh": "使用 libinjection 检测到跨站脚本攻击"
     },
     {
       "id": 941150,
@@ -3751,7 +3751,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "检测到 Node Validator 拒绝列表关键词（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 2）"
+      "nameZh": "HTML 注释终止符 --> 触发跨站脚本检测"
     },
     {
       "id": 941320,
@@ -3777,7 +3777,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 12）"
+      "nameZh": "IE 跨站脚本过滤器：经过 Unicode 转义的属性赋值"
     },
     {
       "id": 941340,
@@ -3790,7 +3790,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "IE 跨站脚本过滤器检测到攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_FIL…；PL2；模式 13）"
+      "nameZh": "IE 跨站脚本过滤器：特殊字符后的属性赋值"
     },
     {
       "id": 941380,
@@ -3870,7 +3870,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "使用 libinjection 检测到 SQL 注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_HEA…；PL1；模式 1）"
+      "nameZh": "使用 libinjection 检测到 SQL 注入"
     },
     {
       "id": 942140,
@@ -3896,7 +3896,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "检测到 SQL 函数名，疑似 SQL 注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL1；模式 1）"
+      "nameZh": "SQL 注入：扩展数据库函数名调用"
     },
     {
       "id": 942160,
@@ -4039,7 +4039,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "MySQL 或 PostgreSQL 存储过程与函数注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL1；模式 1）"
+      "nameZh": "MySQL 或 PostgreSQL 存储过程与函数注入"
     },
     {
       "id": 942350,
@@ -4065,7 +4065,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "SQL 语句拼接注入或 SQL 本地文件包含（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL1；模式 1）"
+      "nameZh": "SQL 关键词与函数拼接注入"
     },
     {
       "id": 942500,
@@ -4161,7 +4161,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "基于布尔条件的 SQL 注入（检测 ARGS、ARGS_NAMES、XML；PL2；模式 1）"
+      "nameZh": "基于布尔条件的 SQL 注入"
     },
     {
       "id": 942131,
@@ -4174,7 +4174,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "基于布尔条件的 SQL 注入（检测 ARGS、ARGS_NAMES、XML；PL2；模式 2）"
+      "nameZh": "基于布尔条件的 SQL 注入"
     },
     {
       "id": 942150,
@@ -4187,7 +4187,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "检测到 SQL 函数名，疑似 SQL 注入（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL2；模式 2）"
+      "nameZh": "SQL 注入：常见数据库函数名调用"
     },
     {
       "id": 942180,
@@ -4317,7 +4317,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "SQL 语句拼接注入或 SQL 本地文件包含（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL2；模式 2）"
+      "nameZh": "无词边界限制的 SQL 关键词与函数拼接注入"
     },
     {
       "id": 942370,
@@ -4343,7 +4343,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "SQL 注入攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL2；模式 1）"
+      "nameZh": "HAVING 条件表达式注入"
     },
     {
       "id": 942390,
@@ -4369,7 +4369,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "SQL 注入攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL2；模式 2）"
+      "nameZh": "AND 条件表达式注入"
     },
     {
       "id": 942410,
@@ -4382,7 +4382,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "SQL 注入攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL2；模式 3）"
+      "nameZh": "SQL 函数调用型注入"
     },
     {
       "id": 942470,
@@ -4395,7 +4395,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "SQL 注入攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、XML；PL2；模式 4）"
+      "nameZh": "数据库管理过程或特定函数注入"
     },
     {
       "id": 942480,
@@ -4408,7 +4408,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "SQL 注入攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_HEA…；PL2；模式 5）"
+      "nameZh": "复杂 SQL 关键词组合注入"
     },
     {
       "id": 942430,
@@ -4486,7 +4486,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "SQL 身份验证绕过（第 4.1 类）（检测 ARGS、ARGS_NAMES、REQUEST_HEADERS、XML；PL2；模式 1）"
+      "nameZh": "SQL 引号与条件表达式身份验证绕过"
     },
     {
       "id": 942522,
@@ -4499,7 +4499,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "SQL 身份验证绕过（第 4.1 类）（检测 ARGS、ARGS_NAMES、XML；PL2；模式 2）"
+      "nameZh": "SQL 转义引号后接 AND 或 OR 的身份验证绕过"
     },
     {
       "id": 942101,
@@ -4511,7 +4511,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "使用 libinjection 检测到 SQL 注入（检测 REQUEST_BASENAME、REQUEST_FILENAME；PL2；模式 2）"
+      "nameZh": "使用 libinjection 检测到 SQL 注入"
     },
     {
       "id": 942152,
@@ -4523,7 +4523,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "检测到 SQL 函数名，疑似 SQL 注入（检测 REQUEST_HEADERS；PL2；模式 3）"
+      "nameZh": "检测到 SQL 函数名，疑似 SQL 注入"
     },
     {
       "id": 942321,
@@ -4535,7 +4535,7 @@
       "filterTypes": [
         "请求元信息"
       ],
-      "nameZh": "MySQL 或 PostgreSQL 存储过程与函数注入（检测 REQUEST_HEADERS；PL2；模式 2）"
+      "nameZh": "MySQL 或 PostgreSQL 存储过程与函数注入"
     },
     {
       "id": 942015,
@@ -4854,7 +4854,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "Java 反序列化触发远程命令执行（检测 ARGS、ARGS_NAMES、MATCHED_VARS、REQUEST_BODY、REQUEST_COOKIES、REQUEST…；PL1；模式 1） CVE-2015-4852"
+      "nameZh": "Java 反序列化触发远程命令执行 CVE-2015-4852"
     },
     {
       "id": 944130,
@@ -4893,7 +4893,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "Log4Shell 远程命令执行攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_HEA…；PL1；模式 1） CVE-2021-44228"
+      "nameZh": "Log4Shell：嵌套 JNDI 表达式载荷 CVE-2021-44228"
     },
     {
       "id": 944013,
@@ -4924,7 +4924,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "Log4Shell 远程命令执行攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_HEA…；PL2；模式 2） CVE-2021-44228"
+      "nameZh": "Log4Shell：长嵌套 JNDI 表达式载荷 CVE-2021-44228"
     },
     {
       "id": 944200,
@@ -4963,7 +4963,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "Java 反序列化触发远程命令执行（检测 ARGS、ARGS_NAMES、REQUEST_BODY、REQUEST_COOKIES、REQUEST_COOKIES_NAME…；PL2；模式 2） CVE-2015-4852"
+      "nameZh": "Java 反序列化触发远程命令执行 CVE-2015-4852"
     },
     {
       "id": 944250,
@@ -5051,7 +5051,7 @@
         "请求元信息",
         "含请求体"
       ],
-      "nameZh": "Log4Shell 远程命令执行攻击（检测 ARGS、ARGS_NAMES、REQUEST_COOKIES、REQUEST_COOKIES_NAMES、REQUEST_HEA…；PL4；模式 3） CVE-2021-44228"
+      "nameZh": "Log4Shell：通用插值表达式载荷 CVE-2021-44228"
     },
     {
       "id": 949052,
@@ -5837,7 +5837,7 @@
       "filterTypes": [
         "含响应体"
       ],
-      "nameZh": "PHP 信息泄露（检测 RESPONSE_BODY；PL1；模式 1）"
+      "nameZh": "PHP 错误信息泄露"
     },
     {
       "id": 953110,
@@ -5849,7 +5849,7 @@
       "filterTypes": [
         "含响应体"
       ],
-      "nameZh": "PHP 源代码泄露（检测 RESPONSE_BODY；PL1；模式 1）"
+      "nameZh": "PHP 源代码中的函数关键词泄露"
     },
     {
       "id": 953120,
@@ -5861,7 +5861,7 @@
       "filterTypes": [
         "含响应体"
       ],
-      "nameZh": "PHP 源代码泄露（检测 RESPONSE_BODY；PL1；模式 2）"
+      "nameZh": "PHP 源代码起始标签泄露"
     },
     {
       "id": 953013,
@@ -5891,7 +5891,7 @@
       "filterTypes": [
         "含响应体"
       ],
-      "nameZh": "PHP 信息泄露（检测 RESPONSE_BODY；PL2；模式 2）"
+      "nameZh": "其他 PHP 错误文本泄露"
     },
     {
       "id": 953015,
@@ -5957,7 +5957,7 @@
       "filterTypes": [
         "含响应体"
       ],
-      "nameZh": "IIS 安装路径泄露（检测 RESPONSE_BODY；PL1；模式 1）"
+      "nameZh": "带盘符的 IIS inetpub 安装路径泄露"
     },
     {
       "id": 954110,
@@ -5981,7 +5981,7 @@
       "filterTypes": [
         "含响应体"
       ],
-      "nameZh": "IIS 信息泄露（检测 RESPONSE_BODY；PL1；模式 1）"
+      "nameZh": "IIS 错误信息泄露"
     },
     {
       "id": 954130,
@@ -5993,7 +5993,7 @@
       "filterTypes": [
         "含响应体"
       ],
-      "nameZh": "IIS 信息泄露（检测 RESPONSE_BODY、RESPONSE_STATUS；PL1；模式 2）"
+      "nameZh": "非 404 响应中的 IIS 错误信息泄露"
     },
     {
       "id": 954013,
@@ -6023,7 +6023,7 @@
       "filterTypes": [
         "含响应体"
       ],
-      "nameZh": "IIS 安装路径泄露（检测 RESPONSE_BODY；PL2；模式 2）"
+      "nameZh": "IIS inetpub 安装路径泄露"
     },
     {
       "id": 954015,
@@ -6221,7 +6221,7 @@
       "filterTypes": [
         "含响应体"
       ],
-      "nameZh": "检测到未知 Web Shell（检测 RESPONSE_BODY；PL1；模式 1）"
+      "nameZh": "未知 Web Shell：Artyum 页面签名"
     },
     {
       "id": 955220,
@@ -6257,7 +6257,7 @@
       "filterTypes": [
         "含响应体"
       ],
-      "nameZh": "检测到未知 Web Shell（检测 RESPONSE_BODY；PL1；模式 2）"
+      "nameZh": "未知 Web Shell：PHP Web Shell 页面标题及 Base64 注释"
     },
     {
       "id": 955250,
@@ -6269,7 +6269,7 @@
       "filterTypes": [
         "含响应体"
       ],
-      "nameZh": "检测到未知 Web Shell（检测 RESPONSE_BODY；PL1；模式 3）"
+      "nameZh": "未知 Web Shell：HTML 页面布局签名"
     },
     {
       "id": 955260,

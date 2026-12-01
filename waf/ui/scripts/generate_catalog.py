@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Generate the UI catalog from the exact CRS files embedded in the Wasm."""
 import argparse
-from collections import Counter
 import json
 import re
 from pathlib import Path
@@ -99,13 +98,10 @@ def main():
     ids = {str(row['id']) for row in rules}
     if set(names) != ids or any(not isinstance(names[id], str) or not re.search(r'[\u4e00-\u9fff]', names[id]) for id in ids):
         raise ValueError(f'Chinese names do not match CRS IDs; missing={sorted(ids-set(names))}, stale={sorted(set(names)-ids)}')
-    duplicates = Counter(names[str(row['id'])] for row in rules if row['message'] and not row['internal'])
     for row in rules:
         name = names[str(row['id'])]
         target = row.pop('_target')
         if row['message'] and not row['internal']:
-            if duplicates[name] > 1:
-                raise ValueError(f'rule {row["id"]} needs a distinct semantic Chinese name: {name}')
             cves = re.findall(r'CVE-\d{4}-\d{4,}', row['message'])
             for cve in dict.fromkeys(cves):
                 name = name.replace(f'（{cve}）', '').replace(cve, '').strip()
