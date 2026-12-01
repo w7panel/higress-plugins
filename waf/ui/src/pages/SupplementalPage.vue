@@ -1,6 +1,6 @@
 <template>
     <section>
-        <a-button v-if="model.scope === 'global'" class="add-rule-button" :disabled="!!model.draft" @click="model.startDraft"><template #icon><icon-plus /></template>添加规则</a-button>
+        <a-button v-if="model.scope === 'global'" class="add-rule-button" type="primary" :disabled="!!model.draft" @click="model.startDraft"><template #icon><icon-plus /></template>添加规则</a-button>
         <a-table :columns="model.supplementalColumns" :data="model.global.supplementalRules" row-key="id" :pagination="false">
           <template #rule="{ record }"><code>{{ record.rule }}</code></template>
           <template #action="{ record }">
