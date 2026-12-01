@@ -64,8 +64,9 @@ test('flat global config saves without a nested policy and keeps independent dom
   assert.equal(loaded.global.responseBodyAccess, true)
   global.enabled = false
   await saveWafConfig(env.props, global)
-  assert.equal(env.plugin.spec.defaultConfigDisable, true)
-  assert.equal(env.plugin.spec.defaultConfig.engineMode, 'DetectionOnly')
+  assert.equal(env.plugin.spec.defaultConfigDisable, false)
+  assert.equal(env.plugin.spec.defaultConfig.engineMode, 'Off')
+  assert.equal((await loadWafConfig(env.props)).global.enabled, false)
 })
 
 test('domain close disables only its ingress and following global removes the override', async () => {
@@ -119,10 +120,22 @@ test('supplemental rules default off globally and can be enabled on one domain',
   global.supplementalRules = [{ id: 1000000, name: '手动防护', rule: 'SecRule REQUEST_URI "@streq /probe" "id:1000000,phase:1,deny,status:403"' }]
   assert.equal(compile(global).supplementalRules[0].enabled, false)
   const domain = { ...base(), categories: { OTHER: true }, ruleStates: { 1000000: true } }
-  assert.equal(compile(global, domain).supplementalRules[0].enabled, true)
+  global.ruleStates[1000000] = false
+  assert.equal(compile(global, { ...domain, ruleStates: {} }).ruleStates[1000000], false)
+  assert.equal(compile(global, domain).supplementalRules, undefined)
+  assert.equal(compile(global, domain).ruleStates[1000000], true)
   domain.ruleStates[1000000] = false
-  assert.equal(compile(global, domain).supplementalRules[0].enabled, false)
+  assert.equal(compile(global, domain).ruleStates[1000000], false)
   assert.throws(() => compile({ ...global, supplementalRules: [{ ...global.supplementalRules[0], name: '' }] }), /名称/)
+  const env = mock({ spec: { defaultConfigDisable: true, defaultConfig: compile({ ...global, enabled: false }), matchRules: [] } })
+  env.props.configScope = 'rule'
+  await saveWafConfig(env.props, domain)
+  assert.equal(env.plugin.spec.defaultConfigDisable, false)
+  assert.equal(env.plugin.spec.defaultConfig.engineMode, 'Off')
+  assert.equal(env.plugin.spec.matchRules[0].config.engineMode, 'On')
+  assert.equal(env.plugin.spec.matchRules[0].config.supplementalRules, undefined)
+  assert.equal(env.plugin.spec.matchRules[0].config.ruleStates[1000000], false)
+  assert.equal((await loadWafConfig(env.props)).global.enabled, false)
 })
 
 test('false-positive rule is per-domain, runs before CRS, and survives global save', async () => {

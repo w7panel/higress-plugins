@@ -283,6 +283,7 @@ pub fn compile_policies(bytes: &[u8]) -> Result<Policies, String> {
             routes: BTreeMap::new(),
         });
     };
+    let supplemental = object.get("supplementalRules").cloned();
     let default = if object.is_empty() {
         None
     } else {
@@ -294,7 +295,28 @@ pub fn compile_policies(bytes: &[u8]) -> Result<Policies, String> {
             .get("_match_route_")
             .and_then(Value::as_array)
             .ok_or("_match_route_ must be an array")?;
-        let waf = Rc::new(compile_value(rule)?);
+        let mut config = rule.clone();
+        if config.get("supplementalRules").is_none() {
+            if let Some(Value::Array(mut items)) = supplemental.clone() {
+                let category = config
+                    .pointer("/categories/OTHER")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                for item in &mut items {
+                    let enabled = item
+                        .get("id")
+                        .and_then(Value::as_i64)
+                        .and_then(|id| config.get("ruleStates")?.get(id.to_string()))
+                        .and_then(Value::as_bool)
+                        != Some(false);
+                    item.as_object_mut()
+                        .ok_or("supplementalRules must contain rules")?
+                        .insert("enabled".to_owned(), Value::Bool(category && enabled));
+                }
+                config["supplementalRules"] = Value::Array(items);
+            }
+        }
+        let waf = Rc::new(compile_value(&config)?);
         for name in names {
             let name = name.as_str().ok_or("route name must be a string")?;
             if routes.insert(name.to_owned(), waf.clone()).is_some() {
@@ -405,5 +427,23 @@ mod tests {
         assert!(policies.default.is_none());
         assert!(policies.routes["test-route"].rule_count() > 0);
         assert!(compile_policies(br#"{"_rules_":[{"customRules":[]}]}"#).is_err());
+    }
+
+    #[test]
+    fn route_uses_global_supplemental_rule_with_own_state() {
+        let config = serde_json::json!({
+            "engineMode": "Off",
+            "supplementalRules": [{"id": 1000000, "enabled": true, "rule": "SecRule REQUEST_URI \"@streq /probe\" \"id:1000000,phase:1,deny,status:403\""}],
+            "_rules_": [
+                {"_match_route_": ["on"], "categories": {"OTHER": true}, "ruleStates": {"1000000": true}},
+                {"_match_route_": ["off"], "categories": {"OTHER": true}, "ruleStates": {"1000000": false}}
+            ]
+        });
+        let policies = compile_policies(&serde_json::to_vec(&config).unwrap()).unwrap();
+        assert_eq!(policies.routes["off"].rule_count(), 0);
+        let mut tx = policies.routes["on"].new_transaction();
+        tx.process_uri(b"/probe", "GET", "HTTP/1.1");
+        tx.add_request_header("Host", b"example.com");
+        assert_eq!(tx.process_request_headers().unwrap().status, 403);
     }
 }

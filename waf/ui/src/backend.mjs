@@ -35,7 +35,7 @@ const modeOf = config => config.maintenanceMode ? 'maintenance' : config.engineM
 function globalPolicy(plugin) {
   const config = plugin.spec?.defaultConfig || {}
   return {
-    enabled: plugin.spec?.defaultConfigDisable === false,
+    enabled: plugin.spec?.defaultConfigDisable === false && config.engineMode !== 'Off',
     protectionMode: modeOf(config),
     paranoiaLevel: config.paranoiaLevel || 1,
     requestBodyAccess: config.requestBodyAccess === true,
@@ -83,14 +83,14 @@ export function compile(global, domain) {
   const own = domain?.enabled ? domain : null
   const mode = own?.protectionMode || global.protectionMode
   const categories = { [SUPPLEMENTAL_CATEGORY]: false, ...defaultCategories, ...global.categories, ...own?.categories }
-  const ruleStates = own?.ruleStates || global.ruleStates
+  const ruleStates = { ...global.ruleStates, ...own?.ruleStates }
   return {
-    useCRS: true, ruleGroupVersion: 1, categories, ruleStates,
-    supplementalRules: supplemental.map(rule => ({ ...rule, enabled: categories[SUPPLEMENTAL_CATEGORY] === true && ruleStates[rule.id] !== false })),
+    useCRS: !!(own || global.enabled), ruleGroupVersion: 1, categories, ruleStates,
+    ...(domain ? {} : { supplementalRules: supplemental.map(rule => ({ ...rule, enabled: categories[SUPPLEMENTAL_CATEGORY] === true && ruleStates[rule.id] !== false })) }),
     customRules: customRules.map(rule => ({ ...rule, enabled: rule.enabled !== false })),
     requestBodyAccess: own?.requestBodyAccess ?? global.requestBodyAccess,
     responseBodyAccess: own?.responseBodyAccess ?? global.responseBodyAccess,
-    engineMode: mode === 'observe' ? 'DetectionOnly' : 'On',
+    engineMode: own || global.enabled ? mode === 'observe' ? 'DetectionOnly' : 'On' : 'Off',
     maintenanceMode: mode === 'maintenance',
     paranoiaLevel: own?.paranoiaLevel ?? global.paranoiaLevel,
   }
@@ -121,7 +121,7 @@ export async function saveWafConfig(props, input) {
   if (scope === 'global') {
     const global = { ...input, supplementalRules: input.supplementalRules || [], customRules: input.customRules || [] }
     spec.defaultConfig = compile(global)
-    spec.defaultConfigDisable = !global.enabled
+    spec.defaultConfigDisable = false
     for (const rule of rules) {
       if (!rule.config?.useCRS) continue
       const domain = domainPolicy(rule.config, rule.configDisable !== true, global)
@@ -132,6 +132,10 @@ export async function saveWafConfig(props, input) {
     }
   } else {
     const global = globalPolicy(plugin)
+    if (spec.defaultConfigDisable !== false) {
+      spec.defaultConfig = compile(global)
+      spec.defaultConfigDisable = false
+    }
     const domain = { ...input, customRules: input.customRules || [] }
     let index = findRule(rules, target)
     if (domain.followingGlobal) removeIngress(rules, index, target)
