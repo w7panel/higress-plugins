@@ -7,7 +7,7 @@
 <script>
 import { loadWafConfig, saveWafConfig, SUPPLEMENTAL_CATEGORY } from './backend.mjs'
 import { replaceRuleId, validateCustomRules } from './rules.mjs'
-import { fetchWafLogs, openTrafficInstall, trafficInstalled } from './logs.mjs'
+import { defaultLogRange, fetchWafLogs, openTrafficInstall, trafficInstalled } from './logs.mjs'
 import { pageFromHash } from './route.mjs'
 import ProtectionPage from './pages/ProtectionPage.vue'
 import SupplementalPage from './pages/SupplementalPage.vue'
@@ -24,13 +24,13 @@ export default {
     return {
       scope: 'global', domain: '', page: 'protection', global: empty(), own: empty(), confirmFollowVisible: false, systemRules: [], baseCategories: [], sections: ['通用规则', '业务规则', '补充规则'],
       draft: null, detail: null, detailVisible: false, logs: [], saving: false, loadingLogs: false, checkingMetrics: false, hasMetrics: false, metricsError: '',
-      logView: 'events', logPage: 1, logHasMore: false, logRange: [], logPickingStart: '', logDomain: '', logPath: '', logStatus: '', refreshInterval: 0, logTimer: null, logRequest: 0,
+      logView: 'events', logPage: 1, logHasMore: false, logRange: defaultLogRange(), logPickingStart: '', logDomain: '', logSourceIp: '', logPath: '', logStatus: '', logMinAttacks: undefined, logAction: '', refreshInterval: 0, logTimer: null, logRequest: 0,
       categoryColumns: [{ title: '防护名称', dataIndex: 'titleZh' }, { title: '严格程度', render: () => '-', width: 100 }, { title: '状态', slotName: 'categoryEnabled', width: 130 }],
       ruleColumns: [{ width: 48 }, { slotName: 'ruleName' }, { dataIndex: 'paranoiaLevel', render: ({ record }) => record.paranoiaLevel ? `PL${record.paranoiaLevel}` : '-', width: 100 }, { slotName: 'ruleEnabled', width: 130 }],
       supplementalColumns: [{ title: '规则 ID', dataIndex: 'id', width: 120 }, { title: '规则名称', dataIndex: 'name' }, { title: 'SecRule', slotName: 'rule' }, { title: '操作', slotName: 'action', width: 130 }],
       exceptionColumns: [{ title: '规则 ID', dataIndex: 'id', width: 110 }, { title: '处理方式', dataIndex: 'name' }, { title: '规则内容', dataIndex: 'rule' }, { title: '启用', slotName: 'enabled', width: 90 }, { title: '操作', slotName: 'action', width: 90 }],
       logColumns: [{ title: '源 IP', dataIndex: 'sourceIp' }, { title: '请求信息', slotName: 'request' }, { title: '触发规则', dataIndex: 'ruleId' }, { title: '处理动作', dataIndex: 'action', render: ({ record }) => record.action === 'block' ? '拦截' : '观察' }, { title: '攻击时间', dataIndex: 'time' }, { title: '操作', slotName: 'action' }],
-      eventColumns: [{ title: '源 IP', dataIndex: 'sourceIp' }, { title: '请求信息', slotName: 'request' }, { title: '触发规则', slotName: 'rules' }, { title: '攻击次数', dataIndex: 'attacks' }, { title: '持续时间', dataIndex: 'duration' }, { title: '开始时间', dataIndex: 'startTime' }, { title: '最近攻击时间', dataIndex: 'time' }],
+      eventColumns: [{ title: '源 IP', dataIndex: 'sourceIp' }, { title: '请求信息', slotName: 'request' }, { title: '触发规则', slotName: 'rules' }, { title: '攻击次数', dataIndex: 'attacks' }, { title: '持续时间', dataIndex: 'duration' }, { title: '开始时间', dataIndex: 'startTime' }],
     }
   },
   computed: {
@@ -163,7 +163,7 @@ export default {
       if (!this.hasMetrics || this.metricsError || request !== this.logRequest) return
       this.loadingLogs = true
       try {
-        const result = await fetchWafLogs(props(), this.scope === 'rule' ? this.domain : this.logDomain.trim(), { view: this.logView, page: this.logPage, range: this.logRange, status: this.logStatus, keyword: this.logPath.trim() })
+        const result = await fetchWafLogs(props(), this.scope === 'rule' ? this.domain : this.logDomain.trim(), { view: this.logView, page: this.logPage, range: this.logRange, status: this.logStatus.trim(), keyword: this.logPath.trim(), sourceIp: this.logSourceIp.trim(), minAttacks: this.logView === 'events' ? this.logMinAttacks : undefined, action: this.logAction })
         if (request === this.logRequest) { this.logs = result.list; this.logHasMore = result.hasMore }
       } catch (error) { if (request === this.logRequest) this.$message.error(error.message || '读取日志失败') }
       finally { if (request === this.logRequest) this.loadingLogs = false }
@@ -224,11 +224,11 @@ body { margin: 0; color: #1d2129; font-family: -apple-system, BlinkMacSystemFont
 .setting-row { display: grid; grid-template-columns: 110px 1fr; gap: 16px; padding: 12px 0; border-bottom: 1px solid #e5e6eb; }
 .setting-row:last-child { border-bottom: 0; }
 .setting-row .choice-cards { display: flex; flex-wrap: wrap; gap: 12px; }
-.setting-row .choice-cards .arco-radio { display: inline-flex; align-items: flex-start; width: 180px; min-height: 68px; margin: 0; padding: 12px; border: 1px solid #e5e6eb; border-radius: 4px; cursor: pointer; }
+.setting-row .choice-cards .arco-radio { display: inline-flex; align-items: flex-start; width: 180px; margin: 0; padding: 12px; border: 1px solid #e5e6eb; border-radius: 4px; cursor: pointer; }
 .setting-row .choice-cards .arco-radio-checked { border-color: rgb(var(--primary-6)); background: rgb(var(--primary-1)); }
 .setting-row .choice-cards .arco-radio-disabled { cursor: not-allowed; }
 .setting-row .choice-cards .arco-radio-label { flex: 1; }
-.setting-row small { display: block; color: #86909c; margin-top: 3px; }
+.setting-row small { display: block; color: #86909c; margin-top: 5px; }
 .protection-controls { display: flex; align-items: center; gap: 24px; }
 .filters { display: flex; flex-wrap: wrap; gap: 12px 24px; }
 .status-alert { margin-bottom: 16px; }
@@ -242,7 +242,9 @@ body { margin: 0; color: #1d2129; font-family: -apple-system, BlinkMacSystemFont
 .draft .arco-input-number { max-width: 280px; }
 .actions { display: flex; justify-content: flex-end; margin: 20px 0; }
 .log-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.log-filters .arco-input-wrapper { width: 160px; }
+.log-filters .arco-input-wrapper, .log-filters .arco-input-number, .log-filters .arco-select-view { width: 160px; }
+.log-filters .log-address { width: 220px; }
+.log-tabs { margin-top: 20px; }
 .log-tools { display: flex; align-items: center; gap: 8px; }
 .log-tools .arco-select-view { width: 130px; }
 .log-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin: 12px 0; }

@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fetchWafLogs, formatDuration, formatLogTime, openTrafficInstall, trafficInstalled } from '../src/logs.mjs'
+import { defaultLogRange, fetchWafLogs, formatDuration, formatLogTime, openTrafficInstall, trafficInstalled } from '../src/logs.mjs'
 
 test('WAF log time uses local date and second precision', () => {
   assert.equal(formatLogTime('2026-11-30T16:29:20'), '2026-11-30 16:29:20')
   assert.match(formatLogTime('2026-11-30T08:29:20Z'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
   assert.equal(formatLogTime(null), '—')
+})
+
+test('log range defaults to local midnight through next midnight', () => {
+  assert.deepEqual(defaultLogRange(new Date(2026, 11, 31, 16, 30)), ['2026-12-31 00:00:00', '2027-01-01 00:00:00'])
 })
 
 test('WAF event duration has a one minute minimum', () => {
@@ -48,13 +52,16 @@ test('WAF views pass filters and pagination to metrics-traffic', async () => {
     calls.push(path)
     return { ok: true, json: async () => ({ data: { list: [{ time: '2026-11-20T00:00:00Z', startTime: '2026-11-19T23:58:00Z', path: '/blocked/', ruleIds: ['942100', '932260'] }], hasMore: true } }) }
   } }
-  const result = await fetchWafLogs(props, 'example.com', { view: 'events', page: 2, status: '403', keyword: 'blocked', range: ['2026-11-20 00:00:00', '2026-11-20 01:00:00'] })
+  const result = await fetchWafLogs(props, 'example.com', { view: 'events', page: 2, status: '403', keyword: 'blocked', sourceIp: '192.0.2.1', minAttacks: 10, action: 'block', range: ['2026-11-20 00:00:00', '2026-11-20 01:00:00'] })
   const url = new URL(calls[0], 'http://example.test/')
   assert.equal(url.searchParams.get('domain'), 'example.com')
   assert.equal(url.searchParams.get('view'), 'events')
   assert.equal(url.searchParams.get('page'), '2')
   assert.equal(url.searchParams.get('status'), '403')
   assert.equal(url.searchParams.get('keyword'), 'blocked')
+  assert.equal(url.searchParams.get('sourceIp'), '192.0.2.1')
+  assert.equal(url.searchParams.get('minAttacks'), '10')
+  assert.equal(url.searchParams.get('action'), 'block')
   assert.ok(url.searchParams.get('start'))
   assert.equal(result.hasMore, true)
   assert.equal(result.list[0].key, 'events-2-0')

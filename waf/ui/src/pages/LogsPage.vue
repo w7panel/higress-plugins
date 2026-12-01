@@ -5,11 +5,18 @@
     <a-alert v-else-if="!model.hasMetrics" type="warning">未安装流量监测应用。<a-link @click="model.installTraffic">去安装</a-link></a-alert>
     <template v-else>
       <div class="log-filters">
-        <a-input v-if="model.scope === 'global'" v-model="model.logDomain" placeholder="域名" allow-clear @blur="model.searchLogs" @clear="model.searchLogs" @press-enter="model.searchLogs" />
-        <a-input v-model="model.logPath" placeholder="路径关键词" allow-clear @blur="model.searchLogs" @clear="model.searchLogs" @press-enter="model.searchLogs" />
-        <a-input v-model="model.logStatus" placeholder="状态码，如 403" allow-clear @blur="model.searchLogs" @clear="model.searchLogs" @press-enter="model.searchLogs" />
+        <a-input v-if="model.scope === 'global'" v-model="model.logDomain" placeholder="域名" allow-clear @press-enter="model.searchLogs" />
+        <a-input v-model="model.logSourceIp" placeholder="源 IP" allow-clear @press-enter="model.searchLogs" />
+        <a-input class="log-address" v-model="model.logPath" placeholder="请求地址（路径或文件）" allow-clear @press-enter="model.searchLogs" />
+        <a-input v-model="model.logStatus" placeholder="状态码，如 403" allow-clear @press-enter="model.searchLogs" />
+        <a-input-number v-if="model.logView === 'events'" v-model="model.logMinAttacks" :min="1" :precision="0" placeholder="攻击次数 ≥" allow-clear @press-enter="model.searchLogs" />
+        <a-select v-model="model.logAction" placeholder="处理动作" allow-clear>
+          <a-option value="block">拦截</a-option>
+          <a-option value="observe">观察</a-option>
+        </a-select>
+        <a-button type="primary" @click="model.searchLogs"><template #icon><icon-search /></template>查询</a-button>
       </div>
-      <a-tabs v-model:active-key="model.logView">
+      <a-tabs class="log-tabs" v-model:active-key="model.logView">
         <template #extra>
           <div class="log-tools">
             <a-range-picker v-model="model.logRange" show-time value-format="YYYY-MM-DD HH:mm:ss" :disabled-date="model.logDateDisabled" :placeholder="['开始时间', '结束时间']" @select="value => model.logPickingStart = value?.[0] || ''" @change="model.searchLogs" />
@@ -21,13 +28,13 @@
         </template>
         <a-tab-pane key="events" title="攻击事件">
           <a-table :columns="model.eventColumns" :data="model.logs" row-key="key" :loading="model.loadingLogs" :pagination="false">
-            <template #request="{ record }"><div>域名：{{ record.domain || '—' }}</div><small>路径：{{ record.path || '—' }}</small></template>
+            <template #request="{ record }"><div>{{ record.domain || '—' }}{{ record.path || '—' }}</div></template>
             <template #rules="{ record }"><div>{{ record.ruleIds?.join('、') || '—' }}</div><small>{{ model.ruleNames(record.ruleIds) }}</small></template>
           </a-table>
         </a-tab-pane>
         <a-tab-pane key="logs" title="攻击日志">
           <a-table :columns="model.logColumns" :data="model.logs" row-key="key" :loading="model.loadingLogs" :pagination="false">
-            <template #request="{ record }"><div>域名：{{ record.domain || '—' }}　路径：{{ record.path || '—' }}</div><small>请求方法：{{ record.method || '—' }}　状态码：{{ record.status || '—' }}</small></template>
+            <template #request="{ record }"><div>{{ record.domain || '—' }}{{ record.path || '—' }}</div><small>请求方法：{{ record.method || '—' }}　状态码：{{ record.status || '—' }}</small></template>
             <template #action="{ record }"><a-link @click="model.openDetail(record)">误报处理</a-link></template>
           </a-table>
         </a-tab-pane>
@@ -47,7 +54,10 @@
 </template>
 
 <script>
+import { IconSearch } from '@arco-design/web-vue/es/icon'
+
 export default {
+  components: { IconSearch },
   props: { model: { type: Object, required: true } },
   computed: {
     hostDrawer() { return window.$wujie?.shadowRoot?.host?.closest('.arco-drawer-container') || null },

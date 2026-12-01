@@ -9,6 +9,14 @@ export function formatLogTime(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
+export function defaultLogRange(now = new Date()) {
+  const start = new Date(now)
+  start.setHours(0, 0, 0, 0)
+  const end = new Date(start)
+  end.setDate(end.getDate() + 1)
+  return [formatLogTime(start), formatLogTime(end)]
+}
+
 export function formatDuration(start, end) {
   const minutes = Math.max(1, Math.ceil((new Date(end) - new Date(start)) / 60000))
   if (!Number.isFinite(minutes)) return '—'
@@ -40,12 +48,15 @@ export async function openTrafficInstall(props) {
   await props.handles.toStoreInstall(url)
 }
 
-export async function fetchWafLogs(props, domain, { view = 'events', page = 1, range = [], status = '', keyword = '' } = {}) {
+export async function fetchWafLogs(props, domain, { view = 'events', page = 1, range = [], status = '', keyword = '', sourceIp = '', minAttacks, action = '' } = {}) {
   if (typeof props.panelProxy !== 'function') throw new Error('当前面板未提供监控查询代理接口')
   const query = new URLSearchParams({ view, page: String(page), pageSize: '20' })
   if (domain) query.set('domain', domain)
   if (status) query.set('status', status)
   if (keyword) query.set('keyword', keyword)
+  if (sourceIp) query.set('sourceIp', sourceIp)
+  if (minAttacks) query.set('minAttacks', String(minAttacks))
+  if (action) query.set('action', action)
   if (range.length === 2 && range[0] && range[1]) {
     const start = new Date(String(range[0]).replace(' ', 'T'))
     const end = new Date(String(range[1]).replace(' ', 'T'))
