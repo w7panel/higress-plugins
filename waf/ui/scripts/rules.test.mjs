@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { buildVisualRule, parseRuleId, parseVisualRule, replaceRuleId, validateCustomRules } from '../src/rules.mjs'
+import { buildVisualRule, findMatchingException, parseRuleId, parseVisualRule, replaceRuleId, validateCustomRules } from '../src/rules.mjs'
 
 test('CRS catalog files match generated rule inventory', () => {
   const catalog = JSON.parse(readFileSync(new URL('../system-rules.json', import.meta.url)))
@@ -36,6 +36,14 @@ test('custom rules require a unique ID outside the CRS range', () => {
   assert.match(validateCustomRules([{ id: 942001, rule: rule.replace('1000001', '942001') }]), /大于等于/)
   assert.match(validateCustomRules([{ id: 1000002, rule }]), /不一致/)
   assert.match(validateCustomRules([{ id: '1000001', rule }]), /不一致/)
+})
+
+test('false-positive exceptions match the same condition and target rule despite different IDs', () => {
+  const ip = id => `SecRule REMOTE_ADDR "@ipMatch 192.0.2.1" "id:${id},phase:1,pass,nolog,t:none,ctl:ruleRemoveById=942100"`
+  const existing = { id: 1000001, rule: ip(1000001), enabled: false }
+  assert.equal(findMatchingException([existing], ip(1000002)), existing)
+  assert.equal(findMatchingException([existing], ip(1000002).replace('942100', '942110')), undefined)
+  assert.equal(findMatchingException([existing], ip(1000002).replace('192.0.2.1', '192.0.2.2')), undefined)
 })
 
 test('rule IDs come from actions, not operator or message text', () => {

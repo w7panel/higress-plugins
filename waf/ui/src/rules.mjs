@@ -46,6 +46,11 @@ export function replaceRuleId(rule, id) {
   return lines.join('\n')
 }
 
+export function findMatchingException(rules, rule) {
+  const normalized = replaceRuleId(rule, 1000000)
+  return rules.find(item => replaceRuleId(item.rule, 1000000) === normalized)
+}
+
 export function validateCustomRules(rules) {
   if (rules.length > 100) return '全局和域名自定义规则合计最多 100 条'
   const ids = new Set()

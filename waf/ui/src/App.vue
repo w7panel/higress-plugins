@@ -6,7 +6,7 @@
 
 <script>
 import { loadWafConfig, saveWafConfig, SUPPLEMENTAL_CATEGORY } from './backend.mjs'
-import { replaceRuleId, validateCustomRules } from './rules.mjs'
+import { findMatchingException, replaceRuleId, validateCustomRules } from './rules.mjs'
 import { defaultLogRange, fetchWafLogs, openTrafficInstall, trafficInstalled } from './logs.mjs'
 import { pageFromHash } from './route.mjs'
 import ProtectionPage from './pages/ProtectionPage.vue'
@@ -200,12 +200,22 @@ export default {
         const own = this.scope === 'rule' ? data.overrides : data.global
         own.enabled = true
         if (this.scope === 'rule') own.followingGlobal = false
-        if (kind === 'disable') own.ruleStates[ruleId] = false
-        else {
-          const ids = [...data.global.supplementalRules, ...data.global.customRules].map(rule => rule.id).concat(data.usedCustomRuleIds)
-          const id = Math.max(999999, ...ids) + 1
-          const name = kind === 'ip' ? `来源 IP ${this.detail.sourceIp} 跳过规则 ${ruleId}` : `路径 ${this.detail.path} 跳过规则 ${ruleId}`
-          own.customRules.push({ id, name, enabled: true, rule: `SecRule ${variable} "${operator}" "id:${id},phase:1,pass,nolog,t:none,ctl:ruleRemoveById=${ruleId}"` })
+        if (kind === 'disable') {
+          if (own.ruleStates[ruleId] === false || (this.scope === 'rule' && own.ruleStates[ruleId] !== true && data.global.ruleStates[ruleId] === false)) return this.$message.info('该规则已禁用，无需重复保存')
+          own.ruleStates[ruleId] = false
+        } else {
+          const rule = `SecRule ${variable} "${operator}" "id:1000000,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=${ruleId}"`
+          const inherited = this.scope === 'rule' && findMatchingException(data.global.customRules, rule)
+          if (inherited && inherited.enabled !== false) return this.$message.info('相同例外规则已在全局启用，无需重复保存')
+          const existing = findMatchingException(own.customRules, rule)
+          if (existing && existing.enabled !== false) return this.$message.info('相同例外规则已存在，无需重复保存')
+          if (existing) existing.enabled = true
+          else {
+            const ids = [...data.global.supplementalRules, ...data.global.customRules].map(rule => rule.id).concat(data.usedCustomRuleIds)
+            const id = Math.max(999999, ...ids) + 1
+            const name = kind === 'ip' ? `来源 IP ${this.detail.sourceIp} 跳过规则 ${ruleId}` : `路径 ${this.detail.path} 跳过规则 ${ruleId}`
+            own.customRules.push({ id, name, enabled: true, rule: replaceRuleId(rule, id) })
+          }
         }
         await saveWafConfig(target, own)
         this.detailVisible = false
