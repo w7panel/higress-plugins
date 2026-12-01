@@ -7,7 +7,7 @@ test('CRS catalog files match generated rule inventory', () => {
   const catalog = JSON.parse(readFileSync(new URL('../system-rules.json', import.meta.url)))
   assert.equal(catalog.crsVersion, 'v4.30.0')
   assert.equal(catalog.files.length, 21)
-  assert.equal(catalog.rules.find(item => item.id === 933100).nameZh, 'PHP 起始标签检测')
+  assert.equal(catalog.rules.find(item => item.id === 933100).nameZh, 'PHP 注入：检测到 PHP 起始标签')
   assert.equal(new Set(catalog.files.map(item => item.name)).size, catalog.files.length)
   assert.equal(new Set(catalog.rules.map(item => item.id)).size, catalog.rules.length)
   const files = new Set(catalog.files.map(item => item.name))
