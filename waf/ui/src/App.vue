@@ -48,7 +48,7 @@ export default {
         this.global.supplementalRules.filter(rule => this.categoryEnabled(SUPPLEMENTAL_CATEGORY) && this.ruleEnabled(rule.id)).length
     },
     enabledExceptionCount() { return this.effective.enabled ? this.effective.customRules.filter(rule => rule.enabled !== false).length : 0 },
-    disabledRules() { return this.scope === 'rule' ? Object.entries(this.own.ruleStates).filter(([, enabled]) => enabled === false).map(([id]) => ({ id: Number(id), name: this.ruleNames([id]) || '未知规则' })) : [] },
+    disabledRules() { return Object.entries(this.active.ruleStates).filter(([, enabled]) => enabled === false).map(([id]) => ({ id: Number(id), name: this.ruleNames([id]) || '未知规则' })) },
   },
   created() {
     this.scope = props().configScope === 'rule' ? 'rule' : 'global'
@@ -176,13 +176,7 @@ export default {
       this.detailVisible = true
     },
     async targetProps() {
-      const context = props()
-      if (this.scope === 'rule') return context
-      const response = await context.k8sproxy('/apis/networking.k8s.io/v1/ingresses')
-      if (!response.ok) throw new Error('无法查询日志所属域名的 Ingress')
-      const matches = (await response.json()).items.filter(item => item.spec?.rules?.some(rule => rule.host === this.detail.domain))
-      if (matches.length !== 1) throw new Error('无法唯一定位日志所属域名的 Ingress')
-      return { ...context, configScope: 'rule', namespace: matches[0].metadata.namespace, ingressName: matches[0].metadata.name }
+      return props()
     },
     async addException(kind) {
       const ruleId = Number(this.detail.ruleId)
@@ -203,20 +197,21 @@ export default {
       try {
         const target = await this.targetProps()
         const data = await loadWafConfig(target)
-        const own = data.overrides
+        const own = this.scope === 'rule' ? data.overrides : data.global
         own.enabled = true
-        own.followingGlobal = false
+        if (this.scope === 'rule') own.followingGlobal = false
         if (kind === 'disable') own.ruleStates[ruleId] = false
         else {
-          const ids = [...data.global.supplementalRules, ...own.customRules].map(rule => rule.id)
+          const ids = [...data.global.supplementalRules, ...data.global.customRules].map(rule => rule.id).concat(data.usedCustomRuleIds)
           const id = Math.max(999999, ...ids) + 1
           const name = kind === 'ip' ? `来源 IP ${this.detail.sourceIp} 跳过规则 ${ruleId}` : `路径 ${this.detail.path} 跳过规则 ${ruleId}`
           own.customRules.push({ id, name, enabled: true, rule: `SecRule ${variable} "${operator}" "id:${id},phase:1,pass,nolog,t:none,ctl:ruleRemoveById=${ruleId}"` })
         }
         await saveWafConfig(target, own)
         this.detailVisible = false
-        this.$message.success(kind === 'disable' ? `已在当前域名禁用规则 ${ruleId}` : `已在当前域名为指定${kind === 'ip' ? '来源 IP' : '路径'}跳过规则 ${ruleId}；其他规则仍会生效`)
-        if (this.scope === 'rule') await this.load()
+        const scopeName = this.scope === 'rule' ? '当前域名' : '全局'
+        this.$message.success(kind === 'disable' ? `已在${scopeName}禁用规则 ${ruleId}` : `已在${scopeName}为指定${kind === 'ip' ? '来源 IP' : '路径'}跳过规则 ${ruleId}；其他规则仍会生效`)
+        await this.load()
       } catch (error) { this.$message.error(error.message || '误报处理保存失败') }
     },
   },

@@ -161,6 +161,43 @@ test('false-positive rule is per-domain, runs before CRS, and survives global sa
   assert.equal(env.plugin.spec.matchRules[0].config.customRules.length, 0)
 })
 
+test('global false-positive exceptions reach existing domains and can be removed globally', async () => {
+  const global = base()
+  const domainException = { id: 1000002, name: '域名例外', enabled: true, rule: 'SecRule REQUEST_FILENAME "@streq /domain" "id:1000002,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=942100"' }
+  const globalException = { id: 1000003, name: '全局例外', enabled: true, rule: 'SecRule REMOTE_ADDR "@ipMatch 192.0.2.1" "id:1000003,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=942100"' }
+  const env = mock({ spec: { defaultConfigDisable: false, defaultConfig: compile(global), matchRules: [
+    { ingress: ['default/site'], config: compile(global, { ...base(), customRules: [domainException] }), configDisable: false },
+  ] } })
+  global.customRules = [globalException]
+  await saveWafConfig(env.props, global)
+  assert.deepEqual(env.plugin.spec.defaultConfig.customRules.map(rule => rule.id), [1000003])
+  assert.deepEqual(env.plugin.spec.matchRules[0].config.customRules.map(rule => rule.id), [1000003, 1000002])
+  env.props.configScope = 'rule'
+  const own = (await loadWafConfig(env.props)).overrides
+  assert.deepEqual(own.customRules.map(rule => rule.id), [1000002])
+  await saveWafConfig(env.props, own)
+  assert.deepEqual(env.plugin.spec.matchRules[0].config.customRules.map(rule => rule.id), [1000003, 1000002])
+  env.props.configScope = 'global'
+  global.customRules = []
+  await saveWafConfig(env.props, global)
+  assert.deepEqual(env.plugin.spec.matchRules[0].config.customRules.map(rule => rule.id), [1000002])
+})
+
+test('global rule disable and re-enable update inherited domain states', async () => {
+  const global = base()
+  global.categories.OTHER = true
+  global.supplementalRules = [{ id: 1000001, name: '测试规则', rule: 'SecRule REQUEST_URI "@streq /blocked" "id:1000001,phase:1,deny,status:403"' }]
+  const env = mock({ spec: { defaultConfigDisable: false, defaultConfig: compile(global), matchRules: [
+    { ingress: ['default/site'], config: compile(global, base()), configDisable: false },
+  ] } })
+  global.ruleStates[1000001] = false
+  await saveWafConfig(env.props, global)
+  assert.equal(env.plugin.spec.matchRules[0].config.ruleStates[1000001], false)
+  global.ruleStates[1000001] = true
+  await saveWafConfig(env.props, global)
+  assert.equal(env.plugin.spec.matchRules[0].config.ruleStates[1000001], true)
+})
+
 test('disabling a logged supplemental rule affects only the selected domain', async () => {
   const global = base()
   global.categories.OTHER = true

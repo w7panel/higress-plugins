@@ -49,6 +49,7 @@ function globalPolicy(plugin) {
 
 function domainPolicy(config, enabled, global, followingGlobal = false) {
   const source = config || {}
+  const globalRuleIds = new Set(global.customRules.map(rule => rule.id))
   return {
     enabled,
     followingGlobal,
@@ -57,8 +58,8 @@ function domainPolicy(config, enabled, global, followingGlobal = false) {
     requestBodyAccess: source.requestBodyAccess ?? global.requestBodyAccess,
     responseBodyAccess: source.responseBodyAccess ?? global.responseBodyAccess,
     categories: { ...(source.ruleGroupVersion === 1 ? source.categories : {}) },
-    ruleStates: { ...source.ruleStates },
-    customRules: source.customRules || [],
+    ruleStates: Object.fromEntries(Object.entries(source.ruleStates || {}).filter(([id, enabled]) => global.ruleStates[id] !== enabled)),
+    customRules: (source.customRules || []).filter(rule => !globalRuleIds.has(rule.id)),
   }
 }
 
@@ -74,11 +75,11 @@ export function compile(global, domain) {
     if (!['custom', 'observe', 'maintenance'].includes(entry.protectionMode)) throw new Error('防护模式无效')
   }
   for (const rule of supplemental) if (!String(rule.name || '').trim()) throw new Error('补充规则需要名称')
-  for (const list of [supplemental, domain?.customRules || global.customRules || []]) {
+  const customRules = [...(global.customRules || []), ...(domain?.customRules || [])]
+  for (const list of [supplemental, customRules]) {
     const error = validateCustomRules(list)
     if (error) throw new Error(error)
   }
-  const customRules = domain?.customRules || global.customRules || []
   for (const rule of customRules) if (supplementalIds.has(rule.id)) throw new Error(`规则 ID ${rule.id} 重复`)
   const own = domain?.enabled ? domain : null
   const mode = own?.protectionMode || global.protectionMode
@@ -102,7 +103,10 @@ export async function loadWafConfig(props) {
   const plugin = await k8s(props, pluginPath)
   const global = globalPolicy(plugin)
   const rule = (plugin.spec?.matchRules || [])[findRule(plugin.spec?.matchRules || [], target)]
-  return { global, overrides: domainPolicy(rule?.config, rule?.configDisable !== true && !!rule, global, !rule), catalog: uiCatalog }
+  return {
+    global, overrides: domainPolicy(rule?.config, rule?.configDisable !== true && !!rule, global, !rule), catalog: uiCatalog,
+    usedCustomRuleIds: (plugin.spec?.matchRules || []).flatMap(rule => (rule.config?.customRules || []).map(item => item.id)),
+  }
 }
 
 function removeIngress(rules, index, target) {
@@ -119,12 +123,13 @@ export async function saveWafConfig(props, input) {
   const spec = plugin.spec || (plugin.spec = {})
   const rules = spec.matchRules || (spec.matchRules = [])
   if (scope === 'global') {
+    const previousGlobal = globalPolicy(plugin)
     const global = { ...input, supplementalRules: input.supplementalRules || [], customRules: input.customRules || [] }
     spec.defaultConfig = compile(global)
     spec.defaultConfigDisable = false
     for (const rule of rules) {
       if (!rule.config?.useCRS) continue
-      const domain = domainPolicy(rule.config, rule.configDisable !== true, global)
+      const domain = domainPolicy(rule.config, rule.configDisable !== true, previousGlobal)
       const valid = new Set([...detectionIds, ...global.supplementalRules.map(item => item.id)])
       domain.ruleStates = Object.fromEntries(Object.entries(domain.ruleStates).filter(([id]) => valid.has(Number(id))))
       rule.config = compile(global, { ...domain, enabled: true })
