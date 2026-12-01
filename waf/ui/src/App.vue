@@ -204,10 +204,13 @@ export default {
         const own = data.overrides
         own.enabled = true
         own.followingGlobal = false
-        const ids = [...data.global.supplementalRules, ...own.customRules].map(rule => rule.id)
-        const id = Math.max(999999, ...ids) + 1
-        const name = kind === 'disable' ? `禁用规则 ${ruleId}` : kind === 'ip' ? `来源 IP ${this.detail.sourceIp} 跳过规则 ${ruleId}` : `路径 ${this.detail.path} 跳过规则 ${ruleId}`
-        own.customRules.push({ id, name, enabled: true, rule: `SecRule ${variable} "${operator}" "id:${id},phase:1,pass,nolog,t:none,ctl:ruleRemoveById=${ruleId}"` })
+        if (kind === 'disable') own.ruleStates[ruleId] = false
+        else {
+          const ids = [...data.global.supplementalRules, ...own.customRules].map(rule => rule.id)
+          const id = Math.max(999999, ...ids) + 1
+          const name = kind === 'ip' ? `来源 IP ${this.detail.sourceIp} 跳过规则 ${ruleId}` : `路径 ${this.detail.path} 跳过规则 ${ruleId}`
+          own.customRules.push({ id, name, enabled: true, rule: `SecRule ${variable} "${operator}" "id:${id},phase:1,pass,nolog,t:none,ctl:ruleRemoveById=${ruleId}"` })
+        }
         await saveWafConfig(target, own)
         this.detailVisible = false
         this.$message.success('误报处理已保存')

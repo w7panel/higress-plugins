@@ -153,6 +153,25 @@ test('false-positive rule is per-domain, runs before CRS, and survives global sa
   assert.equal(env.plugin.spec.matchRules[0].config.paranoiaLevel, 1)
 })
 
+test('disabling a logged supplemental rule affects only the selected domain', async () => {
+  const global = base()
+  global.categories.OTHER = true
+  global.supplementalRules = [{ id: 1000001, name: '拦截测试路径', rule: 'SecRule REQUEST_URI "@streq /tttsssss" "id:1000001,phase:1,deny,status:403"' }]
+  const env = mock({ spec: { defaultConfigDisable: false, defaultConfig: compile(global), matchRules: [] } })
+  env.props.configScope = 'rule'
+  const own = (await loadWafConfig(env.props)).overrides
+  own.enabled = true
+  own.followingGlobal = false
+  own.ruleStates[1000001] = false
+  await saveWafConfig(env.props, own)
+  assert.equal(env.plugin.spec.matchRules[0].config.ruleStates[1000001], false)
+  assert.equal(env.plugin.spec.matchRules[0].config.customRules.length, 0)
+  assert.equal(env.plugin.spec.defaultConfig.ruleStates[1000001], undefined)
+  assert.equal(env.plugin.spec.defaultConfig.supplementalRules[0].enabled, true)
+  env.props.ingressName = 'other'
+  assert.equal((await loadWafConfig(env.props)).overrides.followingGlobal, true)
+})
+
 test('saving rejects invalid rule IDs and Kubernetes conflicts', async () => {
   assert.throws(() => compile({ ...base(), ruleStates: { 999999: false } }), /未知规则 ID/)
   const env = mock({ metadata: { resourceVersion: '1' }, spec: { defaultConfig: {} } })
