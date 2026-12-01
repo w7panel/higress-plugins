@@ -118,8 +118,8 @@ fn event_rule_id(tx: &Transaction) -> i32 {
         .iter()
         .find(|matched| {
             (matched.disruptive_action != Some("pass")
-                || tx.interruption().is_some()
-                || tx.would_be_interruption().is_some())
+                || matched.rule_id() < 1_000_000
+                    && (tx.interruption().is_some() || tx.would_be_interruption().is_some()))
                 && (matched.rule_id() >= 1_000_000
                     || matched.severity().is_some() && matched.rule_id() >= 900000)
                 && ![949110, 959100].contains(&matched.rule_id())
@@ -464,6 +464,19 @@ impl HttpContext for Stream {
 #[cfg(test)]
 mod event_tests {
     use super::packet_summary;
+
+    #[test]
+    fn blocked_rule_is_reported_after_matching_exception() {
+        let mut parser = coraza::seclang::Parser::new();
+        parser
+            .from_string("SecRuleEngine On\nSecRule REQUEST_URI \"@streq /blocked\" \"id:1000002,phase:1,pass,nolog,ctl:ruleRemoveById=1000000\"\nSecRule REQUEST_URI \"@streq /blocked\" \"id:1000001,phase:1,deny,status:403\"")
+            .unwrap();
+        let waf = parser.into_waf().unwrap();
+        let mut tx = waf.new_transaction();
+        tx.process_uri(b"/blocked", "GET", "HTTP/2.0");
+        assert_eq!(tx.process_request_headers().map(|item| item.rule_id), Some(1000001));
+        assert_eq!(super::event_rule_id(&tx), 1000001);
+    }
 
     #[test]
     fn registry_auth_attack_is_observed() {

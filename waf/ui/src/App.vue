@@ -203,6 +203,7 @@ export default {
         const data = await loadWafConfig(target)
         const own = data.overrides
         own.enabled = true
+        own.followingGlobal = false
         const ids = [...data.global.supplementalRules, ...own.customRules].map(rule => rule.id)
         const id = Math.max(999999, ...ids) + 1
         const name = kind === 'disable' ? `禁用规则 ${ruleId}` : kind === 'ip' ? `来源 IP ${this.detail.sourceIp} 跳过规则 ${ruleId}` : `路径 ${this.detail.path} 跳过规则 ${ruleId}`
