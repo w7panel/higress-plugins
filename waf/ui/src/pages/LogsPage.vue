@@ -5,6 +5,7 @@
     <a-alert v-else-if="!model.hasMetrics" type="warning">未安装流量监测应用。<a-link @click="model.installTraffic">去安装</a-link></a-alert>
     <template v-else>
       <div class="log-filters">
+        <div class="log-filter-fields">
         <a-input v-if="model.scope === 'global'" v-model="model.logDomain" placeholder="域名" allow-clear @press-enter="model.searchLogs" />
         <a-input v-model="model.logSourceIp" placeholder="源 IP" allow-clear @press-enter="model.searchLogs" />
         <a-input class="log-address" v-model="model.logPath" placeholder="请求地址（路径或文件）" allow-clear @press-enter="model.searchLogs" />
@@ -14,6 +15,7 @@
           <a-option value="block">拦截</a-option>
           <a-option value="observe">观察</a-option>
         </a-select>
+        </div>
         <a-button type="primary" @click="model.searchLogs"><template #icon><icon-search /></template>查询</a-button>
       </div>
       <a-tabs class="log-tabs" v-model:active-key="model.logView">

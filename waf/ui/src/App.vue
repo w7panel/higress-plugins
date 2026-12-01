@@ -252,9 +252,12 @@ body { margin: 0; color: #1d2129; font-family: -apple-system, BlinkMacSystemFont
 .draft label { display: grid; gap: 6px; }
 .draft .arco-input-number { max-width: 280px; }
 .actions { display: flex; justify-content: flex-end; margin: 20px 0; }
-.log-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.log-filters .arco-input-wrapper, .log-filters .arco-input-number, .log-filters .arco-select-view { width: 160px; }
-.log-filters .log-address { width: 220px; }
+.log-filters { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.log-filter-fields { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; overflow-x: auto; }
+.log-filter-fields > * { flex: none; }
+.log-filter-fields .arco-input-wrapper, .log-filter-fields .arco-input-number, .log-filter-fields .arco-select-view { width: 160px; }
+.log-filter-fields .log-address { width: 220px; }
+.log-filters > .arco-btn { flex: none; }
 .log-tabs { margin-top: 20px; }
 .log-tools { display: flex; align-items: center; gap: 8px; }
 .log-tools .arco-select-view { width: 130px; }
