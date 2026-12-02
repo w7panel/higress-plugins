@@ -2,4 +2,4 @@ namespace: higress-system
 frontendUrl: /ui/microapp/w7panel-pluginccdefense/0.1.2/index.html
 image:
   repository: ccr.ccs.tencentyun.com/afan-public/w7panel-waf
-  tag: "cc-defense-0.1.2-verify-fix2"
+  tag: "cc-defense-0.1.2-zero-penalty-fix"

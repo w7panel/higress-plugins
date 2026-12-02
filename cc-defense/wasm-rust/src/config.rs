@@ -158,9 +158,8 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
 
 fn validate_threshold(t: &Threshold) -> Result<(), String> {
     let periods = [t.query_per_second, t.query_per_minute, t.query_per_hour, t.query_per_day];
-    if periods.iter().filter(|v| v.is_some()).count() != 1 || periods.into_iter().flatten().any(|v| v == 0)
-        || t.penalty_seconds == Some(0) {
-        return Err("each threshold needs one positive period and a positive penalty".into());
+    if periods.iter().filter(|v| v.is_some()).count() != 1 || periods.into_iter().flatten().any(|v| v == 0) {
+        return Err("each threshold needs one positive period".into());
     }
     Ok(())
 }
@@ -247,6 +246,13 @@ mod tests {
         assert_eq!(cfg.global_threshold.unwrap().quota(), Some((2,1)));
         assert!(cfg.rule_items[0].match_value("192.0.2.1").is_some());
         assert!(cfg.rule_items[0].match_value("198.51.100.1").is_none());
+    }
+    #[test]
+    fn zero_penalty_disables_punishment() {
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":2,"penalty_seconds":0},"rule_items":[{"limit_by_param":"cc_probe","limit_keys":[{"key":"test","query_per_second":1,"penalty_seconds":0}]}]}"#;
+        let cfg = parse(raw).unwrap();
+        assert_eq!(cfg.global_threshold.unwrap().penalty_seconds, Some(0));
+        assert_eq!(cfg.rule_items[0].limit_keys[0].threshold.penalty_seconds, Some(0));
     }
     #[test]
     fn direct_block_needs_no_rate_threshold_and_consumer_matches_upstream() {
