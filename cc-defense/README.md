@@ -6,7 +6,7 @@
 
 兼容上游的 `rule_name`、`redis`、`global_threshold`、`rule_items`、`rejected_code`、`rejected_msg`、`failure_mode` 和 `show_limit_quota_header`。全局阈值和动态规则可同时配置。阈值对象新增 `penalty_seconds` 和 `action`（`block`/`challenge`）。`block_items` 使用限流规则相同的匹配字段及 `limit_keys: [{"key":"..."}]`，另含 `duration_seconds` 和 `action`，无需阈值。
 
-人机验证配置为 `challenge: {"level":"basic|click|slider","secret":"至少 32 字节的共享密钥"}`；MicroApp 首次保存时产生随机密钥。网关通过一次性挑战值和签名 Cookie 实现 30 分钟放行。Redis 故障时按 `failure_mode` 处理；验证提交始终拒绝签发 Cookie。
+人机验证配置为 `challenge: {"level":"basic|click|slider","ttl_seconds":1800,"secret":"至少 32 字节的共享密钥"}`；MicroApp 首次保存时产生随机密钥。一般防护在浏览器中自动完成计算，点击与滑动验证使用缺口图片。网关通过一次性挑战值和签名 Cookie 放行，`ttl_seconds` 可设为 1 至 2592000 秒，默认 1800 秒。Redis 故障时按 `failure_mode` 处理；验证提交失败时不签发 Cookie。
 
 ## 构建
 

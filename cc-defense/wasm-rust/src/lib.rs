@@ -63,16 +63,17 @@ impl Stream {
         let Some((id, target)) = checked else {
             hostcalls::send_http_response(403, vec![], Some(b"Invalid challenge")).ok(); return Action::Pause;
         };
-        if !challenge::proof_valid(&cfg.challenge.level, &proof, target) || !challenge::safe_path(&path) {
+        if !challenge::safe_path(&path) {
             hostcalls::send_http_response(403, vec![], Some(b"Invalid challenge")).ok(); return Action::Pause;
         }
+        let proof_valid = challenge::proof_valid(&cfg.challenge.level, &proof, target, id);
         let key = format!("higress-cluster-key-rate-limit:{{{}}}:nonce:{}",
             hex::encode(Sha256::digest(cfg.rule_name.as_bytes())), id);
         let query = resp_command(&["EVAL".into(), NONCE_SCRIPT.into(), "1".into(), key]);
         match redis_call(&cluster_name(cfg), &query) {
             Ok(callout) => {
                 VERIFY_PENDING.with(|pending| { pending.borrow_mut().insert(callout, VerifyPending {
-                    context_id: self.context_id, config: Rc::clone(cfg), ip, agent, path, secure,
+                    context_id: self.context_id, config: Rc::clone(cfg), ip, agent, path, secure, proof_valid,
                 }); });
             },
             Err(_) => { hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok(); }
@@ -158,7 +159,7 @@ impl HttpContext for Stream {
             .and_then(|v| String::from_utf8(v).ok()).unwrap_or_default().split('/').next().unwrap_or_default().to_owned();
         let now = self.now().unwrap_or(0);
         let cookie_valid = challenge::cookie_valid(&self.get_http_request_header("cookie").ok().flatten().unwrap_or_default(),
-            &cfg.challenge.secret, &ip, &agent, now);
+            &cfg.challenge.secret, &ip, &agent, now, cfg.challenge.ttl_seconds);
         let query = rate_query(cfg, &matches);
         let cluster = cluster_name(cfg);
         match redis_call(&cluster, &query) {
@@ -196,10 +197,10 @@ impl HttpContext for Stream {
 
 struct Pending { context_id: u32, config: Rc<Config>, matches: Vec<Match>, cookie_valid: bool,
     ip: String, agent: String, path: String, authority: String, method: String, route_namespace: String }
-struct VerifyPending { context_id: u32, config: Rc<Config>, ip: String, agent: String, path: String, secure: bool }
+struct VerifyPending { context_id: u32, config: Rc<Config>, ip: String, agent: String, path: String, secure: bool, proof_valid: bool }
 
-fn verification_cookie(token: &str, secure: bool) -> String {
-    format!("{}={token}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax{}",
+fn verification_cookie(token: &str, secure: bool, ttl: u64) -> String {
+    format!("{}={token}; Path=/; Max-Age={ttl}; HttpOnly; SameSite=Lax{}",
         challenge::COOKIE_NAME, if secure { "; Secure" } else { "" })
 }
 thread_local! {
@@ -348,10 +349,11 @@ pub extern "C" fn proxy_on_redis_call_response(_plugin_context_id: u32, callout_
         if hostcalls::set_effective_context(pending.context_id).is_err() { return; }
         let accepted = status == 0 && redis_response(size).ok().and_then(|bytes| parse_resp(&bytes).ok())
             .is_some_and(|(reply, _)| reply == Resp::Int(1));
-        if !accepted { hostcalls::send_http_response(403, vec![], Some(b"Challenge already used")).ok(); return; }
+        if !accepted || !pending.proof_valid { hostcalls::send_http_response(403, vec![], Some(b"Invalid challenge")).ok(); return; }
         let now = hostcalls::get_current_time().ok().and_then(|v| v.duration_since(UNIX_EPOCH).ok()).map(|v| v.as_secs()).unwrap_or(0);
-        let token = challenge::issue_cookie(&pending.config.challenge.secret, &pending.ip, &pending.agent, now);
-        let cookie = verification_cookie(&token, pending.secure);
+        let ttl = pending.config.challenge.ttl_seconds;
+        let token = challenge::issue_cookie(&pending.config.challenge.secret, &pending.ip, &pending.agent, now, ttl);
+        let cookie = verification_cookie(&token, pending.secure, ttl);
         hostcalls::send_http_response(303, vec![("set-cookie", &cookie), ("location", &pending.path), ("cache-control", "no-store")], None).ok();
         return;
     }
@@ -380,7 +382,8 @@ pub extern "C" fn proxy_on_redis_call_response(_plugin_context_id: u32, callout_
                 let Some(nonce) = challenge::issue_nonce(&cfg.challenge.secret, &pending.ip, &pending.agent, now) else {
                     hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok(); return;
                 };
-                let body = challenge::page(&cfg.challenge.level, &nonce, &pending.path);
+                let target = challenge::check_nonce(&nonce, &cfg.challenge.secret, &pending.ip, &pending.agent, now).map(|(_, target)| target).unwrap_or(0);
+                let body = challenge::page(&cfg.challenge.level, &nonce, &pending.path, target);
                 hostcalls::send_http_response(403, vec![("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store")], Some(body.as_bytes())).ok();
                 return;
             }
@@ -405,9 +408,10 @@ mod tests {
     use super::*;
     #[test]
     fn verification_cookie_follows_request_scheme() {
-        assert!(!verification_cookie("signed", false).contains("Secure"));
-        assert!(verification_cookie("signed", true).contains("; Secure"));
-        assert!(verification_cookie("signed", true).contains("HttpOnly"));
+        assert!(!verification_cookie("signed", false, 60).contains("Secure"));
+        assert!(verification_cookie("signed", true, 60).contains("; Secure"));
+        assert!(verification_cookie("signed", true, 60).contains("Max-Age=60"));
+        assert!(verification_cookie("signed", true, 60).contains("HttpOnly"));
     }
     #[test]
     fn redis_command_uses_one_cluster_hash_slot() {

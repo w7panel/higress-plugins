@@ -9,6 +9,8 @@ export const pluginState = reactive({
   ingressName: '',
   domain: '',
   path: '',
+  sharedRedisConfigured: false,
+  sharedChallengeConfigured: false,
 })
 
 export function clone(value) {
@@ -18,10 +20,6 @@ export function clone(value) {
 
 export function getPluginProps() {
   return window.$wujie?.props || {}
-}
-
-function getGlobalRedisConfig(globalConfig = {}) {
-  return clone(globalConfig.redis)
 }
 
 function createRuleName(length = 10) {
@@ -55,17 +53,12 @@ function normalizePluginConfig(value) {
 export function loadPluginState() {
   const props = getPluginProps()
   const pluginConfig = normalizePluginConfig(props.pluginConfig)
-  const globalRedis = getGlobalRedisConfig(props.globalPluginConfig)
+  const globalConfig = props.configScope === 'rule' ? props.globalPluginConfig || {} : {}
   pluginState.config = normalizePluginConfig({
     ...pluginConfig,
-    redis: {
-      ...pluginConfig.redis,
-      ...globalRedis,
-    },
-    challenge: {
-      ...pluginConfig.challenge,
-      ...(props.globalPluginConfig?.challenge || {}),
-    },
+    rejected_code: globalConfig.rejected_code ?? pluginConfig.rejected_code,
+    rejected_msg: globalConfig.rejected_msg ?? pluginConfig.rejected_msg,
+    failure_mode: globalConfig.failure_mode ?? pluginConfig.failure_mode,
   })
   pluginState.enabled = props.pluginEnabled ?? props.pluginConfigEnabled ?? props.enabled ?? true
   pluginState.configScope = props.configScope === 'rule' ? 'rule' : 'global'
@@ -74,6 +67,8 @@ export function loadPluginState() {
   pluginState.ingressName = typeof props.ingressName === 'string' ? props.ingressName : ''
   pluginState.domain = typeof props.domain === 'string' ? props.domain : ''
   pluginState.path = typeof props.path === 'string' ? props.path : ''
+  pluginState.sharedRedisConfigured = props.sharedRedisConfigured ?? Boolean(props.globalPluginConfig?.redis?.service_name)
+  pluginState.sharedChallengeConfigured = props.sharedChallengeConfigured ?? Boolean(props.globalPluginConfig?.challenge?.secret)
 }
 
 export async function persistPluginConfig(config) {
@@ -81,7 +76,18 @@ export async function persistPluginConfig(config) {
   if (typeof savePluginConfig !== 'function') {
     throw new Error('当前运行环境未提供 savePluginConfig')
   }
-  await Promise.resolve(savePluginConfig(config, pluginState.enabled))
-  pluginState.config = clone(config)
+  const hasRules = Boolean(config.global_threshold || config.rule_items?.length || config.block_items?.length)
+  const enabled = pluginState.configScope === 'rule' ? hasRules : pluginState.enabled
+  const saved = clone(config)
+  if (pluginState.configScope === 'rule') {
+    delete saved.redis
+    delete saved.challenge
+    delete saved.rejected_code
+    delete saved.rejected_msg
+    delete saved.failure_mode
+  }
+  await Promise.resolve(savePluginConfig(saved, enabled))
+  pluginState.enabled = enabled
+  pluginState.config = saved
   return pluginState.config
 }

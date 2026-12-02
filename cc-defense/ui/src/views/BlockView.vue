@@ -43,11 +43,11 @@ export default {
       }),
     }
   },
-  computed: { redisConfigured() { return !!pluginState.config.redis?.service_name } },
+  computed: { redisConfigured() { return pluginState.configScope === 'rule' ? pluginState.sharedRedisConfigured : !!pluginState.config.redis?.service_name } },
   methods: {
     add() { this.items.push(fresh()) },
     async save() {
-      if (this.items.some(item => item.action === 'challenge') && !pluginState.config.challenge?.secret) {
+      if (this.items.some(item => item.action === 'challenge') && !(pluginState.configScope === 'rule' ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.secret)) {
         this.$message.error('请先配置人机验证'); return
       }
       for (const [index, item] of this.items.entries()) {

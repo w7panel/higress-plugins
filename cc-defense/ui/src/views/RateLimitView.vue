@@ -10,7 +10,7 @@
         <template #extra>开启后将在响应头中返回限流剩余额度，便于联调和排查。</template>
       </a-form-item>
 
-      <a-form-item label="全局限流"><a-switch v-model="form.global_enabled" /></a-form-item>
+      <a-form-item :label="limitScopeLabel"><a-switch v-model="form.global_enabled" /></a-form-item>
 
       <div v-if="form.global_enabled" class="mode-box">
         <a-form-item label="限流策略">
@@ -104,8 +104,8 @@
                     <tr>
                       <th class="key-column">Key</th>
                       <th>周期</th>
-                      <th>阈值<span class="danger-text">（次）</span></th>
-                      <th>惩罚（秒）</th><th>动作</th>
+                      <th class="number-column">阈值<span class="danger-text">（次）</span></th>
+                      <th class="number-column">惩罚（秒）</th><th>动作</th>
                       <th class="operation-column">操作</th>
                     </tr>
                   </thead>
@@ -229,8 +229,11 @@ export default {
     }
   },
   computed: {
+    limitScopeLabel() {
+      return pluginState.configScope === 'rule' ? '当前域名限流' : '全局限流'
+    },
     redisConfigured() {
-      return Boolean(String(pluginState.config?.redis?.service_name || '').trim())
+      return pluginState.configScope === 'rule' ? pluginState.sharedRedisConfigured : Boolean(String(pluginState.config?.redis?.service_name || '').trim())
     },
   },
   created() {
@@ -322,7 +325,7 @@ export default {
       const text = String(rawKey || '')
       if (text === '*' || text === 'regexp:^.*') return { key: '', key_type: 'full' }
       const prefixMatch = text.match(/^regexp:\^(.*)\.\*$/)
-      if (prefixMatch) return { key: prefixMatch[1], key_type: 'prefix' }
+      if (prefixMatch) return { key: prefixMatch[1].replace(/\\([.*+?^${}()|[\]\\])/g, '$1'), key_type: 'prefix' }
       const regexMatch = text.match(/^regexp:\^(.*)$/)
       if (regexMatch) return { key: regexMatch[1], key_type: 'regex' }
       return { key: text, key_type: 'exact' }
@@ -346,13 +349,13 @@ export default {
       }
       if ((this.form.global_enabled && this.form.global_threshold.action === 'challenge' ||
         this.form.rule_items.some(item => item.limit_keys.some(key => key.action === 'challenge'))) &&
-        !pluginState.config.challenge?.secret) {
+        !(pluginState.configScope === 'rule' ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.secret)) {
         this.$message.error('请先配置人机验证')
         return false
       }
       if (this.form.global_enabled) {
         if (!this.form.global_threshold.period || !Number(this.form.global_threshold.value)) {
-          this.$message.error('请补全全局限流阈值')
+          this.$message.error(`请补全${this.limitScopeLabel}阈值`)
           return false
         }
       }
@@ -391,7 +394,7 @@ export default {
     buildLimitKey(item = {}) {
       const key = String(item.key || '')
       if (item.key_type === 'full') return 'regexp:^.*'
-      if (item.key_type === 'prefix') return `regexp:^${key}.*`
+      if (item.key_type === 'prefix') return `regexp:^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*`
       if (item.key_type === 'regex') return `regexp:^${key}`
       return key
     },
@@ -527,6 +530,7 @@ export default {
 
 .config-table {
   width: 100%;
+  min-width: 1100px;
   border-collapse: collapse;
   background: #fff;
 }
@@ -545,7 +549,11 @@ export default {
 }
 
 .key-column {
-  width: 52%;
+  width: 42%;
+}
+
+.number-column {
+  min-width: 120px;
 }
 
 .operation-column {

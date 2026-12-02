@@ -1,6 +1,6 @@
 use regex::Regex;
 use serde::Deserialize;
-use std::{collections::HashMap, net::IpAddr};
+use std::{cell::OnceCell, collections::HashMap, net::IpAddr};
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Config {
@@ -74,6 +74,7 @@ pub struct Rule {
 pub struct LimitKey {
     pub key: String,
     #[serde(flatten)] pub threshold: Threshold,
+    #[serde(skip)] regex: OnceCell<Regex>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -83,15 +84,22 @@ pub struct BlockRule {
     #[serde(default)] pub action: Action,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct Challenge {
     #[serde(default)] pub level: ChallengeLevel,
+    #[serde(default = "default_challenge_ttl")] pub ttl_seconds: u64,
     #[serde(default)] pub secret: String,
+}
+
+fn default_challenge_ttl() -> u64 { 1800 }
+
+impl Default for Challenge {
+    fn default() -> Self { Self { level: ChallengeLevel::default(), ttl_seconds: default_challenge_ttl(), secret: String::new() } }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ChallengeLevel { #[default] Basic, Click, Slider }
+pub enum ChallengeLevel { Basic, Click, #[default] Slider }
 
 pub fn parse(bytes: &[u8]) -> Result<Config, String> {
     let value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
@@ -109,13 +117,17 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
     let Some(rules) = object.remove("_rules_") else {
         return Ok(Policies { default: Some(parse_value(value)?), routes: HashMap::new() });
     };
-    let shared_challenge = object.get("challenge").cloned();
-    let default = if object.is_empty() { None } else { Some(parse_value(value)?) };
+    let shared: Vec<_> = ["redis", "challenge", "rejected_code", "rejected_msg", "failure_mode"]
+        .into_iter().filter_map(|key| object.get(key).cloned().map(|value| (key, value))).collect();
+    let has_default_rules = object.get("global_threshold").is_some_and(|value| !value.is_null())
+        || ["rule_items", "block_items"].into_iter().any(|key| object.get(key)
+            .is_some_and(|value| !value.as_array().is_some_and(|items| items.is_empty())));
+    let default = if has_default_rules { Some(parse_value(value)?) } else { None };
     let mut routes = HashMap::new();
     for mut rule in rules.as_array().ok_or("_rules_ must be an array")?.iter().cloned() {
         let item = rule.as_object_mut().ok_or("route configuration must be an object")?;
         let names = item.remove("_match_route_").ok_or("_match_route_ must be an array")?;
-        if let Some(challenge) = &shared_challenge { item.entry("challenge").or_insert_with(|| challenge.clone()); }
+        for (key, value) in &shared { item.insert((*key).to_owned(), value.clone()); }
         let config = parse_value(rule)?;
         for name in names.as_array().ok_or("_match_route_ must be an array")? {
             let name = name.as_str().ok_or("route name must be a string")?;
@@ -137,6 +149,9 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
     }
     if !(100..=599).contains(&cfg.rejected_code) || cfg.redis.service_port == 0 || cfg.redis.timeout == 0 {
         return Err("invalid response code or Redis settings".into());
+    }
+    if !(1..=2_592_000).contains(&cfg.challenge.ttl_seconds) {
+        return Err("challenge.ttl_seconds must be between 1 and 2592000".into());
     }
     if let Some(threshold) = &cfg.global_threshold { validate_threshold(threshold)?; }
     for rule in &cfg.rule_items {
@@ -203,7 +218,7 @@ impl Rule {
             "per_ip" => ip_matches(&item.key, value),
             "per_header" | "per_param" | "per_cookie" | "per_consumer" =>
                 item.key == "*" || item.key.strip_prefix("regexp:")
-                    .is_some_and(|pattern| Regex::new(pattern).is_ok_and(|r| r.is_match(value))),
+                    .is_some_and(|pattern| item.regex.get_or_init(|| Regex::new(pattern).expect("validated regex")).is_match(value)),
             _ => item.key == value,
         })
     }
@@ -262,16 +277,38 @@ mod tests {
         assert!(cfg.block_items[0].rule.match_value("customer-b").is_none());
     }
     #[test]
+    fn dynamic_regex_is_compiled_once_and_matches_literal_prefix() {
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_items":[{"limit_by_per_param":"q","limit_keys":[{"key":"regexp:^a\\.b.*","query_per_second":1}]}]}"#;
+        let cfg = parse(raw).unwrap();
+        let rule = &cfg.rule_items[0];
+        assert!(rule.match_value("a.bc").is_some());
+        let first = rule.limit_keys[0].regex.get().unwrap() as *const Regex;
+        assert!(rule.match_value("aXbc").is_none());
+        assert_eq!(first, rule.limit_keys[0].regex.get().unwrap() as *const Regex);
+    }
+    #[test]
     fn challenge_requires_shared_secret() {
         let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":1,"action":"challenge"}}"#;
         assert!(parse(raw).unwrap_err().contains("challenge.secret"));
     }
     #[test]
-    fn route_challenge_inherits_global_secret() {
-        let raw = br#"{"rule_name":"global","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":2},"challenge":{"level":"click","secret":"abcdefghijklmnopqrstuvwxyz012345"},"_rules_":[{"_match_route_":["default/cc-test"],"rule_name":"route","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":1,"action":"challenge"}}]}"#;
+    fn challenge_ttl_defaults_and_rejects_invalid_values() {
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":1}}"#;
+        assert_eq!(parse(raw).unwrap().challenge.ttl_seconds, 1800);
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":1},"challenge":{"ttl_seconds":0}}"#;
+        assert!(parse(raw).unwrap_err().contains("challenge.ttl_seconds"));
+    }
+    #[test]
+    fn route_uses_global_shared_settings() {
+        let raw = br#"{"redis":{"service_name":"global-redis"},"challenge":{"level":"click","secret":"abcdefghijklmnopqrstuvwxyz012345"},"rejected_code":403,"rejected_msg":"blocked","failure_mode":"fail_closed","_rules_":[{"_match_route_":["default/cc-test"],"rule_name":"route","redis":{"service_name":"old-redis"},"challenge":{"level":"basic","secret":"old-secret"},"rejected_code":429,"rejected_msg":"old","failure_mode":"fail_open","global_threshold":{"query_per_second":1,"action":"challenge"}}]}"#;
         let policies = parse_policies(raw).unwrap();
-        assert_eq!(policies.routes["default/cc-test"].challenge.secret, "abcdefghijklmnopqrstuvwxyz012345");
-        assert!(matches!(policies.routes["default/cc-test"].challenge.level, ChallengeLevel::Click));
+        let route = &policies.routes["default/cc-test"];
+        assert!(policies.default.is_none());
+        assert_eq!(route.redis.service_name, "global-redis");
+        assert_eq!(route.challenge.secret, "abcdefghijklmnopqrstuvwxyz012345");
+        assert_eq!(route.rejected_code, 403);
+        assert_eq!(route.rejected_msg, "blocked");
+        assert!(matches!(route.failure_mode, FailureMode::FailClosed));
     }
     #[test]
     fn parses_higress_route_wrapper_without_global_policy() {
