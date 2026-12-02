@@ -1,0 +1,67 @@
+apiVersion: w7panel.w7.com/v1alpha1
+kind: MicroApp
+metadata:
+  name: w7panel-pluginccdefense
+  namespace: default
+  annotations:
+    w7.cc/manifest-type: gateway-plugin
+    w7.cc/version: {{ .Chart.Version | quote }}
+  labels:
+    role.w7.cc/founder: "true"
+    role.w7.cc/normal: "true"
+    w7.cc/group-name: w7panel-pluginccdefense
+    w7.cc/identifie: w7panel-pluginccdefense
+    w7.cc/version: {{ .Chart.Version | quote }}
+spec:
+  title: CC防护
+  frontendUrl: {{ .Values.frontendUrl | quote }}
+  bindings:
+    - name: founder
+      title: 创始人
+      status: 1
+      support: thirdparty_cd
+      location: left
+      menu:
+        - title: 限流管理
+          do: "#/rate-limit"
+          location: normal
+          is_default: 1
+          icon_svg:
+            - {type: svg, viewBox: "0 0 48 48"}
+            - {type: path, fill-rule: evenodd, clip-rule: evenodd, fill: currentColor, d: "M24.714 1.132a2 2 0 00-1.428 0l-17 6.5A2 2 0 005 9.5V31a2 2 0 00.815 1.611l17 12.5a2 2 0 002.37 0l17-12.5A2 2 0 0043 31V9.5a2 2 0 00-1.286-1.868l-17-6.5zM9 29.988V10.877L24 5.14l15 5.736v19.111l-15 11.03-15-11.03zM16 14v16.5h4V14h-4zm7 2v-2h6.5a5.5 5.5 0 110 11H27v5.5h-4V16zm4 5h2.5a1.5 1.5 0 000-3H27v3z"}
+        - {title: 直接封禁, do: "#/blocks", location: normal, is_default: 0}
+        - {title: 人机验证, do: "#/challenge", location: normal, is_default: 0}
+        - {title: 响应与 Redis, do: "#/response-redis", location: normal, is_default: 0}
+        - {title: 防护日志, do: "#/logs", location: normal, is_default: 0}
+    - name: normal
+      title: 普通用户
+      status: 1
+      support: thirdparty_cd
+      location: left
+      menu:
+        - title: 限流管理
+          do: "#/rate-limit"
+          location: normal
+          is_default: 1
+          icon_svg:
+            - {type: svg, viewBox: "0 0 48 48"}
+            - {type: path, fill-rule: evenodd, clip-rule: evenodd, fill: currentColor, d: "M24.714 1.132a2 2 0 00-1.428 0l-17 6.5A2 2 0 005 9.5V31a2 2 0 00.815 1.611l17 12.5a2 2 0 002.37 0l17-12.5A2 2 0 0043 31V9.5a2 2 0 00-1.286-1.868l-17-6.5zM9 29.988V10.877L24 5.14l15 5.736v19.111l-15 11.03-15-11.03zM16 14v16.5h4V14h-4zm7 2v-2h6.5a5.5 5.5 0 110 11H27v5.5h-4V16zm4 5h2.5a1.5 1.5 0 000-3H27v3z"}
+        - {title: 直接封禁, do: "#/blocks", location: normal, is_default: 0}
+        - {title: 防护日志, do: "#/logs", location: normal, is_default: 0}
+  config-v2:
+    props:
+      roleConfig:
+        founder:
+          load_mode: static_hosting
+          serverUrl: ""
+          frontend_props:
+            app_name: w7panel-pluginccdefense
+            group: w7panel-pluginccdefense
+            url: /panel-api/v1/microapp/w7panel-pluginccdefense/proxy
+        normal:
+          load_mode: static_hosting
+          serverUrl: ""
+          frontend_props:
+            app_name: w7panel-pluginccdefense
+            group: w7panel-pluginccdefense
+            url: /panel-api/v1/microapp/w7panel-pluginccdefense/proxy

@@ -1,0 +1,22 @@
+apiVersion: extensions.higress.io/v1alpha1
+kind: WasmPlugin
+metadata:
+  name: w7panel-pluginccdefense
+  namespace: {{ .Values.namespace }}
+  annotations:
+    higress.io/wasm-plugin-title: "CC防护"
+    higress.io/wasm-plugin-description: "Rust CC 防护：集群限流、惩罚封禁与人机验证"
+    w7.cc/plugin-support-global: "true"
+    w7.cc/plugin-support-rule: "true"
+  labels:
+    w7.cc/group-name: w7panel-pluginccdefense
+    higress.io/wasm-plugin-name: w7panel-pluginccdefense
+    higress.io/wasm-plugin-version: {{ .Chart.Version | quote }}
+spec:
+  url: "oci://{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+  phase: AUTHZ
+  priority: 340
+  failStrategy: FAIL_OPEN
+  defaultConfigDisable: true
+  defaultConfig: {}
+  matchRules: []
