@@ -460,7 +460,6 @@ export default {
 <style scoped>
 .rate-page {
   width: 100%;
-  max-width: 1080px;
 }
 
 .redis-alert {
@@ -506,7 +505,7 @@ export default {
 .strategy-card {
   width: 100%;
   margin-top: 16px;
-  padding: 20px;
+  padding: 16px;
   background: #f7f8fa;
   border: 1px solid #e5e6eb;
   border-radius: 4px;

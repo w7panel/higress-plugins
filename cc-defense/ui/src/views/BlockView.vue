@@ -1,6 +1,5 @@
 <template>
   <section class="page">
-    <h1>直接封禁</h1>
     <p>按请求值直接封禁，无需设置限流阈值。每条规则可选择禁止访问或人机验证。</p>
     <a-alert v-if="!redisConfigured" type="warning">请先在全局配置中设置 Redis。</a-alert>
     <article v-for="(item, index) in items" :key="item.id" class="card">
@@ -68,4 +67,4 @@ export default {
 }
 </script>
 
-<style scoped>.page{max-width:760px;padding:24px}.card{padding:20px;margin:16px 0;border:1px solid #e5e6eb;border-radius:8px}.row{display:flex;align-items:center;justify-content:space-between;gap:16px}</style>
+<style scoped>.page p{margin:0 0 16px}.card{padding:16px;margin:16px 0;border:1px solid #e5e6eb;border-radius:8px}.row{display:flex;align-items:center;justify-content:space-between;gap:16px}</style>

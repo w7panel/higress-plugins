@@ -1,6 +1,5 @@
 <template>
   <section class="page">
-    <h1>防护日志</h1>
     <a-spin v-if="checkingMetrics" tip="正在检查流量监测应用" />
     <a-alert v-else-if="metricsError" type="error">{{ metricsError }} <a-link @click="load">重试</a-link></a-alert>
     <a-alert v-else-if="!hasMetrics" type="warning">未安装流量监测应用。<a-link @click="installTraffic">去安装</a-link></a-alert>
@@ -102,4 +101,4 @@ export default {
 }
 </script>
 
-<style scoped>.page{padding:24px}.filters{display:flex;flex-wrap:wrap;gap:12px;margin:20px 0}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}</style>
+<style scoped>.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}</style>

@@ -122,11 +122,10 @@ export default {
 <style scoped>
 .settings-page {
   width: 100%;
-  padding-top: 20px;
 }
 
 .settings-section {
-  padding: 20px;
+  padding: 16px;
   background: #f7f8fa;
   border: 1px solid #e5e6eb;
   border-radius: 4px;

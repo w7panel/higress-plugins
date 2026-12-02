@@ -1,6 +1,5 @@
 <template>
   <section class="page">
-    <h1>人机验证</h1>
     <a-alert v-if="pluginState.configScope !== 'global'" type="info">验证等级由管理员在全局配置中设置。</a-alert>
     <template v-else>
       <a-form layout="vertical">
@@ -38,5 +37,3 @@ export default {
   },
 }
 </script>
-
-<style scoped>.page{max-width:760px;padding:24px}</style>
