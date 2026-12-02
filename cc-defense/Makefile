@@ -1,6 +1,6 @@
 NPM ?= npm
 VERSION ?=
-IMAGE ?= ccr.ccs.tencentyun.com/afan-public/w7panel-waf
+IMAGE ?= ccr.ccs.tencentyun.com/afan-public/w7panel-pluginccdefense
 UI_DIST = ui/dist
 
 .PHONY: test build-ui build-image build-helm clean
