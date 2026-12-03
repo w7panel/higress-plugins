@@ -31,7 +31,11 @@ export async function trafficInstalled(props) {
   if (!response.ok) throw new Error(`检查流量监测应用失败（${response.status}）`)
   const groups = (await response.json())?.items
   if (!Array.isArray(groups)) throw new Error('流量监测应用列表格式无效')
-  return groups.some(group => trafficId(group?.spec?.identifie || group?.metadata?.annotations?.['w7.cc/identifie'] || group?.metadata?.name))
+  if (!groups.some(group => trafficId(group?.spec?.identifie || group?.metadata?.annotations?.['w7.cc/identifie'] || group?.metadata?.name))) return false
+  const service = await props.k8sproxy('/api/v1/namespaces/default/services/metrics-traffic')
+  if (service.status === 404) return false
+  if (!service.ok) throw new Error(`检查流量监测服务失败（${service.status}）`)
+  return true
 }
 
 export async function openTrafficInstall(props) {

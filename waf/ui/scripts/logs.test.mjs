@@ -18,14 +18,19 @@ test('WAF event duration has a one minute minimum', () => {
   assert.equal(formatDuration('', ''), '—')
 })
 
-test('traffic plugin presence follows the installed AppGroups', async () => {
-  const path = '/apis/w7panel.w7.com/v1alpha1/namespaces/default/appgroups'
+test('traffic plugin requires its AppGroup and log Service', async () => {
+  const appGroups = '/apis/w7panel.w7.com/v1alpha1/namespaces/default/appgroups'
+  const logService = '/api/v1/namespaces/default/services/metrics-traffic'
   const group = { metadata: { name: 'metrics-traffic-wijvhtpk' }, spec: { identifie: 'metrics_traffic' } }
   assert.equal(await trafficInstalled({ k8sproxy: async value => {
-    assert.equal(value, path)
-    return { ok: true, json: async () => ({ items: [{ metadata: { name: 'w7panel-metrics' } }, group] }) }
+    if (value === appGroups) return { ok: true, json: async () => ({ items: [{ metadata: { name: 'w7panel-metrics' } }, group] }) }
+    assert.equal(value, logService)
+    return { ok: true }
   } }), true)
   assert.equal(await trafficInstalled({ k8sproxy: async () => ({ ok: true, json: async () => ({ items: [{ metadata: { name: 'w7panel-metrics' } }] }) }) }), false)
+  assert.equal(await trafficInstalled({ k8sproxy: async value => value === appGroups
+    ? { ok: true, json: async () => ({ items: [group] }) }
+    : { ok: false, status: 404 } }), false)
   await assert.rejects(trafficInstalled({ k8sproxy: async () => ({ ok: false, status: 403 }) }), /403/)
 })
 

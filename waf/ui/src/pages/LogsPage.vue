@@ -2,7 +2,9 @@
   <section>
     <a-spin v-if="model.checkingMetrics" tip="正在检查流量监测应用" />
     <a-alert v-else-if="model.metricsError" type="error">{{ model.metricsError }} <a-link @click="model.loadLogs">重试</a-link></a-alert>
-    <a-alert v-else-if="!model.hasMetrics" type="warning">未安装流量监测应用。<a-link @click="model.installTraffic">去安装</a-link></a-alert>
+    <div v-else-if="!model.hasMetrics" class="metrics-empty">
+      <a-empty>流量监测应用未安装，<a-link @click="model.installTraffic">点击安装</a-link></a-empty>
+    </div>
     <template v-else>
       <div class="log-filters">
         <div class="log-filter-fields">
@@ -67,3 +69,7 @@ export default {
   },
 }
 </script>
+
+<style scoped>
+.metrics-empty { display: flex; align-items: center; justify-content: center; min-height: 360px; }
+</style>

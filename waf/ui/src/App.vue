@@ -57,7 +57,7 @@ export default {
   },
   mounted() { window.addEventListener('hashchange', this.syncPage) },
   watch: {
-    page(value) { if (value === 'logs') { this.loadLogs(); this.syncLogTimer() } else { this.detailVisible = false; this.logRequest++; this.syncLogTimer() } },
+    page(value) { if (value === 'logs') { this.hasMetrics = false; this.loadLogs(); this.syncLogTimer() } else { this.detailVisible = false; this.logRequest++; this.syncLogTimer() } },
     logView() { this.logPage = 1; if (this.page === 'logs') this.loadLogs() },
     refreshInterval() { this.syncLogTimer() },
   },

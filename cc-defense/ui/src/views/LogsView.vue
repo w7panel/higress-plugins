@@ -2,7 +2,9 @@
   <section class="page">
     <a-spin v-if="checkingMetrics" tip="正在检查流量监测应用" />
     <a-alert v-else-if="metricsError" type="error">{{ metricsError }} <a-link @click="load">重试</a-link></a-alert>
-    <a-alert v-else-if="!hasMetrics" type="warning">未安装流量监测应用。<a-link @click="installTraffic">去安装</a-link></a-alert>
+    <div v-else-if="!hasMetrics" class="metrics-empty">
+      <a-empty>流量监测应用未安装，<a-link @click="installTraffic">点击安装</a-link></a-empty>
+    </div>
     <template v-else>
     <div class="filters">
       <a-select v-model="view" aria-label="日志视图" @change="search"><a-option value="events">汇总事件</a-option><a-option value="logs">逐条日志</a-option></a-select>
@@ -101,4 +103,4 @@ export default {
 }
 </script>
 
-<style scoped>.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}</style>
+<style scoped>.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}.metrics-empty{display:flex;align-items:center;justify-content:center;min-height:360px}</style>
