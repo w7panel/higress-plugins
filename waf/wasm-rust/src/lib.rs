@@ -53,6 +53,7 @@ impl RootContext for Root {
             policies: self.policies.clone(),
             tx: None,
             disabled: false,
+            websocket_upgrade: false,
             request_done: false,
             response_done: false,
             observed_response_body: Vec::new(),
@@ -74,6 +75,7 @@ struct Stream {
     policies: Option<Rc<config::Policies>>,
     tx: Option<Transaction>,
     disabled: bool,
+    websocket_upgrade: bool,
     request_done: bool,
     response_done: bool,
     observed_response_body: Vec<u8>,
@@ -132,6 +134,28 @@ fn event_rule_id(tx: &Transaction) -> i32 {
             },
             |matched| matched.rule_id(),
         )
+}
+
+fn is_websocket_request(method: &str, headers: &[(String, String)]) -> bool {
+    let has_token = |header: &str, token: &str| {
+        headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case(header)
+                && value
+                    .split(',')
+                    .any(|part| part.trim().eq_ignore_ascii_case(token))
+        })
+    };
+    if method.eq_ignore_ascii_case("CONNECT") {
+        has_token(":protocol", "websocket")
+    } else {
+        method.eq_ignore_ascii_case("GET")
+            && has_token("upgrade", "websocket")
+            && has_token("connection", "upgrade")
+    }
+}
+
+fn websocket_tunnel_established(method: &str, status: u16) -> bool {
+    status == 101 || method == "CONNECT" && (200..300).contains(&status)
 }
 
 impl Stream {
@@ -325,6 +349,7 @@ impl HttpContext for Stream {
         let Ok(headers) = self.get_http_request_headers() else {
             return Self::refuse(500);
         };
+        self.websocket_upgrade = is_websocket_request(&method, &headers);
         self.route_namespace = route
             .as_deref()
             .and_then(|name| name.split_once('/'))
@@ -369,7 +394,7 @@ impl HttpContext for Stream {
         if action == Action::Pause {
             return action;
         }
-        if end_of_stream {
+        if end_of_stream || self.websocket_upgrade || !self.inspects_request_body() {
             self.request_body(0)
         } else {
             action
@@ -377,7 +402,7 @@ impl HttpContext for Stream {
     }
 
     fn on_http_request_body(&mut self, body_size: usize, end_of_stream: bool) -> Action {
-        if self.disabled {
+        if self.disabled || self.request_done {
             return Action::Continue;
         }
         if body_size > 16 * 1024 * 1024 {
@@ -428,6 +453,7 @@ impl HttpContext for Stream {
             return action;
         }
         if end_of_stream
+            || self.websocket_upgrade && websocket_tunnel_established(&self.method, status)
             || !self.tx.as_ref().is_some_and(|tx| {
                 tx.response_body_access()
                     && tx.is_response_body_processable()
@@ -463,7 +489,40 @@ impl HttpContext for Stream {
 
 #[cfg(test)]
 mod event_tests {
-    use super::packet_summary;
+    use super::{is_websocket_request, packet_summary, websocket_tunnel_established};
+
+    #[test]
+    fn websocket_upgrade_is_detected_for_http1_and_extended_connect() {
+        assert!(is_websocket_request(
+            "GET",
+            &[
+                ("Upgrade".into(), "WebSocket".into()),
+                ("Connection".into(), "keep-alive, Upgrade".into()),
+            ]
+        ));
+        assert!(is_websocket_request(
+            "CONNECT",
+            &[(":protocol".into(), "websocket".into())]
+        ));
+        assert!(!is_websocket_request(
+            "GET",
+            &[("Upgrade".into(), "h2c".into())]
+        ));
+        assert!(!is_websocket_request(
+            "POST",
+            &[
+                ("Upgrade".into(), "websocket".into()),
+                ("Connection".into(), "upgrade".into()),
+            ]
+        ));
+        assert!(!is_websocket_request(
+            "GET",
+            &[("Upgrade".into(), "websocket".into())]
+        ));
+        assert!(websocket_tunnel_established("GET", 101));
+        assert!(websocket_tunnel_established("CONNECT", 200));
+        assert!(!websocket_tunnel_established("CONNECT", 403));
+    }
 
     #[test]
     fn blocked_rule_is_reported_after_matching_exception() {
@@ -474,7 +533,10 @@ mod event_tests {
         let waf = parser.into_waf().unwrap();
         let mut tx = waf.new_transaction();
         tx.process_uri(b"/blocked", "GET", "HTTP/2.0");
-        assert_eq!(tx.process_request_headers().map(|item| item.rule_id), Some(1000001));
+        assert_eq!(
+            tx.process_request_headers().map(|item| item.rule_id),
+            Some(1000001)
+        );
         assert_eq!(super::event_rule_id(&tx), 1000001);
     }
 
