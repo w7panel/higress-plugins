@@ -139,15 +139,20 @@ impl Stream {
 
 fn list_action(cfg: &Config, value_for: impl Fn(&str, &str) -> Option<String>) -> Option<ListAction> {
     let mut blocked = false;
+    let mut challenged = false;
     for item in &cfg.list_items {
         if !item.rule.enabled { continue; }
         let Some((kind, name)) = item.rule.selector() else { continue };
         let Some(value) = value_for(kind, name) else { continue };
         if item.rule.match_value(&value).is_none() { continue; }
         if item.action == ListAction::Allow { return Some(ListAction::Allow); }
-        blocked = true;
+        match item.action {
+            ListAction::Block => blocked = true,
+            ListAction::Challenge => challenged = true,
+            ListAction::Allow => unreachable!(),
+        }
     }
-    blocked.then_some(ListAction::Block)
+    if blocked { Some(ListAction::Block) } else if challenged { Some(ListAction::Challenge) } else { None }
 }
 
 fn global_key(index: usize, item: &config::GlobalItem, ip: &str) -> String {
@@ -172,7 +177,21 @@ impl HttpContext for Stream {
         }
         match list_action(cfg, |kind, name| self.value_for(kind, name)) {
             Some(ListAction::Allow) => { self.whitelisted = true; return Action::Continue; },
-            Some(ListAction::Block) => {
+            Some(action @ (ListAction::Block | ListAction::Challenge)) => {
+                let challenged = action == ListAction::Challenge;
+                let ip = self.source_ip(); let agent = self.user_agent(); let now = self.now().unwrap_or(0);
+                if challenged && challenge::cookie_valid(&self.get_http_request_header("cookie").ok().flatten().unwrap_or_default(),
+                    &cfg.challenge.secret, &ip, &agent, now, cfg.challenge.ttl_seconds) {
+                    self.whitelisted = true;
+                    return Action::Continue;
+                }
+                let body = if challenged {
+                    let Some(nonce) = challenge::issue_nonce(&cfg.challenge.secret, &ip, &agent, now) else {
+                        hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok(); return Action::Pause;
+                    };
+                    let target = challenge::check_nonce(&nonce, &cfg.challenge.secret, &ip, &agent, now).map(|(_, target)| target).unwrap_or(0);
+                    challenge::page(&cfg.challenge.level, &nonce, &path, target)
+                } else { include_str!("../assets/blocked.html").to_owned() };
                 count_global_event(cfg, &self.global_ip(cfg), Some(403), true);
                 LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(self.context_id); });
                 let event = json!({
@@ -182,15 +201,15 @@ impl HttpContext for Stream {
                     "path": path.split('?').next().unwrap_or_default().chars().take(1024).collect::<String>(),
                     "method": self.get_http_request_header(":method").ok().flatten().unwrap_or_default(),
                     "source_ip": self.source_ip(),
-                    "rule_id": "list:black",
+                    "rule_id": if challenged { "list:challenge" } else { "list:black" },
                     "status_code": 403,
-                    "action": "block",
+                    "action": if challenged { "challenge" } else { "block" },
                     "trigger_count": 1,
                     "pass_count": 0,
                     "request_raw": format!("{} {}", self.get_http_request_header(":method").ok().flatten().unwrap_or_default(), path.split('?').next().unwrap_or_default()).chars().take(1024).collect::<String>(),
                 });
                 hostcalls::log(LogLevel::Warn, &format!("CC_EVENT_JSON:{event}")).ok();
-                hostcalls::send_http_response(403, vec![("content-type", "text/html; charset=utf-8")], Some(include_str!("../assets/blocked.html").as_bytes())).ok();
+                hostcalls::send_http_response(403, vec![("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store")], Some(body.as_bytes())).ok();
                 return Action::Pause;
             },
             None => {},
@@ -518,6 +537,14 @@ mod tests {
         let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"list_items":[{"limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"block"},{"limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"allow"}]}"#).unwrap();
         assert_eq!(list_action(&cfg, |_, _| Some("alice".into())), Some(ListAction::Allow));
         assert_eq!(list_action(&cfg, |_, _| Some("bob".into())), None);
+    }
+    #[test]
+    fn list_challenge_matches_and_block_takes_priority() {
+        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"challenge":{"secret":"abcdefghijklmnopqrstuvwxyz012345"},"list_items":[{"limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"challenge"}]}"#).unwrap();
+        assert_eq!(list_action(&cfg, |_, _| Some("alice".into())), Some(ListAction::Challenge));
+        assert_eq!(list_action(&cfg, |_, _| Some("bob".into())), None);
+        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"challenge":{"secret":"abcdefghijklmnopqrstuvwxyz012345"},"list_items":[{"limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"challenge"},{"limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"block"}]}"#).unwrap();
+        assert_eq!(list_action(&cfg, |_, _| Some("alice".into())), Some(ListAction::Block));
     }
     #[test]
     fn parses_nested_redis_reply() {

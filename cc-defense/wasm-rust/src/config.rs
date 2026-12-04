@@ -101,7 +101,7 @@ pub struct ListRule {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub enum ListAction { Allow, Block }
+pub enum ListAction { Allow, Block, Challenge }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Challenge {
@@ -197,7 +197,8 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
         validate_rule(&item.rule)?;
     }
     let challenge_enabled = cfg.global_rule.rule_items.iter().any(|i| i.enabled && i.threshold.action == Action::Challenge)
-        || cfg.rule_items.iter().filter(|r| r.enabled).flat_map(|r| &r.limit_keys).any(|k| k.threshold.action == Action::Challenge);
+        || cfg.rule_items.iter().filter(|r| r.enabled).flat_map(|r| &r.limit_keys).any(|k| k.threshold.action == Action::Challenge)
+        || cfg.list_items.iter().any(|i| i.rule.enabled && i.action == ListAction::Challenge);
     if challenge_enabled && cfg.challenge.secret.len() < 32 {
         return Err("challenge.secret must have at least 32 bytes".into());
     }
@@ -336,6 +337,11 @@ mod tests {
     #[test]
     fn challenge_requires_shared_secret() {
         let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_rule":{"rule_items":[{"kind":"access","query_per_second":1,"action":"challenge"}]}}"#;
+        assert!(parse(raw).unwrap_err().contains("challenge.secret"));
+    }
+    #[test]
+    fn list_challenge_requires_shared_secret() {
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"list_items":[{"limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"challenge"}]}"#;
         assert!(parse(raw).unwrap_err().contains("challenge.secret"));
     }
     #[test]

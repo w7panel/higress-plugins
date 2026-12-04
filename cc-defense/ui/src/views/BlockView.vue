@@ -1,6 +1,6 @@
 <template>
   <section class="page">
-    <p>白名单优先于黑名单；命中后不再检查限流规则。名单永久生效，删除规则即可撤销。</p>
+    <p>放行优先于禁止访问，禁止访问优先于人机验证；命中后不再检查限流规则。规则永久生效，删除即可撤销。</p>
     <article v-for="(item, index) in items" :key="item.id" class="card">
       <div class="row"><strong>规则 {{ index + 1 }}</strong><a-button status="danger" type="text" @click="items.splice(index, 1)">删除</a-button></div>
       <a-form layout="vertical">
@@ -18,7 +18,7 @@
           <a-input v-else v-model="item.name" placeholder="Header、参数或 Cookie 名称" />
         </a-form-item>
         <a-form-item label="匹配值"><a-input v-model="item.value" :placeholder="item.type === 'limit_by_per_ip' ? 'IP 或 CIDR' : '需要匹配的值'" /></a-form-item>
-        <a-form-item label="名单类型"><a-select v-model="item.action"><a-option value="allow">白名单 · 放行</a-option><a-option value="block">黑名单 · 禁止访问</a-option></a-select></a-form-item>
+        <a-form-item label="处理动作"><a-select v-model="item.action"><a-option value="allow">白名单 · 放行</a-option><a-option value="block">黑名单 · 禁止访问</a-option><a-option value="challenge">人机验证</a-option></a-select></a-form-item>
       </a-form>
     </article>
     <div class="row"><a-button @click="add">新增规则</a-button><a-button type="primary" :loading="saving" @click="save">保存配置</a-button></div>
@@ -43,6 +43,10 @@ export default {
   methods: {
     add() { this.items.push(fresh()) },
     async save() {
+      if (this.items.some(item => item.action === 'challenge') &&
+        !(pluginState.configScope === 'rule' ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.secret)) {
+        this.$message.error('请先配置人机验证'); return
+      }
       for (const [index, item] of this.items.entries()) {
         if ((!item.name && item.type !== 'limit_by_consumer') || !item.value) {
           this.$message.error(`请补全规则 ${index + 1}`); return
