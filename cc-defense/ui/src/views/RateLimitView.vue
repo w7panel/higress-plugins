@@ -10,36 +10,20 @@
         <template #extra>开启后将在响应头中返回限流剩余额度，便于联调和排查。</template>
       </a-form-item>
 
-      <a-form-item :label="limitScopeLabel"><a-switch v-model="form.global_enabled" /></a-form-item>
-
-      <div v-if="form.global_enabled" class="mode-box">
-        <a-form-item label="限流策略">
-          <div class="inline-controls">
-            <a-select v-model="form.global_threshold.period" placeholder="选择周期" class="threshold-control">
-              <a-option
-                v-for="item in thresholdOptions"
-                :key="item.value"
-                :label="item.label"
-                :value="item.value"
-              />
-            </a-select>
-            <a-input-number
-              v-model="form.global_threshold.value"
-              :min="1"
-              placeholder="输入阈值"
-              class="threshold-control"
-            />
-          </div>
+      <div class="mode-box">
+        <a-form-item :label="limitScopeLabel">
+          <a-button type="primary" @click="addGlobalItem">新增全局限流</a-button>
+          <template #extra>多条规则为 OR 关系；先命中的拦截规则会终止后续检查。默认按来源 IP 分开计数。</template>
         </a-form-item>
-        <a-form-item label="惩罚封禁">
-          <div class="inline-controls">
-            <a-input-number v-model="form.global_threshold.penalty_seconds" :min="0" class="threshold-control" />
-            <span>（秒，0 为关闭）</span>
-          </div>
-        </a-form-item>
-        <a-form-item label="处理动作">
-          <a-select v-model="form.global_threshold.action" class="threshold-control"><a-option value="block">禁止访问</a-option><a-option value="challenge">人机验证</a-option></a-select>
-        </a-form-item>
+        <a-form-item label="IP 指定头部"><a-input v-model="form.ip_header" class="medium-control" placeholder="如 x-forwarded-for" /><template #extra>留空时使用连接来源 IP；指定头部的第一个 IP 无效时也使用连接来源 IP。</template></a-form-item>
+        <article v-for="(item, index) in form.global_items" :key="item.id" class="strategy-card">
+          <div class="card-actions"><strong>全局规则 {{ index + 1 }}</strong><span>启用 <a-switch v-model="item.enabled" :aria-label="`启用全局规则 ${index + 1}`" /></span><a-button status="danger" type="text" @click="form.global_items.splice(index, 1)">删除</a-button></div>
+          <a-form-item label="计数类型"><a-select v-model="item.kind" class="threshold-control"><a-option value="access">按访问次数</a-option><a-option value="intercept">按拦截次数</a-option><a-option value="status">按状态码次数</a-option></a-select></a-form-item>
+          <a-form-item v-if="item.kind === 'status'" label="状态码"><a-input-number v-model="item.status_code" :min="100" :max="599" class="threshold-control" /></a-form-item>
+          <a-form-item label="限流策略"><div class="inline-controls"><a-select v-model="item.period" class="threshold-control"><a-option v-for="option in thresholdOptions" :key="option.value" :label="option.label" :value="option.value" /></a-select><a-input-number v-model="item.value" :min="1" class="threshold-control" /></div></a-form-item>
+          <a-form-item label="惩罚封禁"><div class="inline-controls"><a-input-number v-model="item.penalty_seconds" :min="0" class="threshold-control" /><span>秒，0 为关闭</span></div></a-form-item>
+          <a-form-item label="处理动作"><a-select v-model="item.action" class="threshold-control"><a-option value="block">禁止访问</a-option><a-option value="challenge">人机验证</a-option></a-select></a-form-item>
+        </article>
       </div>
 
       <div class="mode-box">
@@ -50,6 +34,7 @@
             <article v-for="(item, index) in form.rule_items" :key="item.id" class="strategy-card">
               <div class="card-actions">
                 <span class="strategy-title">设置块 {{ index + 1 }}</span>
+                <span>启用 <a-switch v-model="item.enabled" :aria-label="`启用动态规则 ${index + 1}`" /></span>
                 <a-button status="danger" type="text" @click="removeRuleItem(index)">删除设置块</a-button>
               </div>
 
@@ -161,11 +146,11 @@
                       </td>
                     </tr>
                     <tr>
-                      <td colspan="6" class="add-row" @click="addLimitKey(item)">
-                        <div class="add-row-content">
+                      <td colspan="6" class="add-row">
+                        <a-button type="text" class="add-row-content" @click="addLimitKey(item)">
                           <icon-plus :size="14" />
                           <span>新增子规则</span>
-                        </div>
+                        </a-button>
                       </td>
                     </tr>
                   </tbody>
@@ -214,7 +199,11 @@ function createLimitKey() {
 }
 
 function createRuleItem() {
-  return { id: createId(), limitType: 'header', dynamicValue: false, limitValue: '', limit_keys: [createLimitKey()] }
+  return { id: createId(), enabled: true, limitType: 'header', dynamicValue: false, limitValue: '', limit_keys: [createLimitKey()] }
+}
+
+function createGlobalItem() {
+  return { id: createId(), enabled: true, kind: 'access', status_code: 429, period: 'query_per_second', value: 1, penalty_seconds: 0, action: 'block' }
 }
 
 export default {
@@ -245,8 +234,8 @@ export default {
       this.form = {
         rule_name: config.rule_name || this.generateRuleName(),
         show_limit_quota_header: Boolean(config.show_limit_quota_header),
-        global_enabled: Boolean(config.global_threshold),
-        global_threshold: { ...this.parseThreshold(config.global_threshold), penalty_seconds: config.global_threshold?.penalty_seconds || 0, action: config.global_threshold?.action || 'block' },
+        ip_header: config.global_rule?.ip_header || '',
+        global_items: (config.global_rule?.rule_items || []).map(item => ({ id: createId(), enabled: item.enabled !== false, kind: item.kind, status_code: item.status_code || 429, ...this.parseThreshold(item), penalty_seconds: item.penalty_seconds || 0, action: item.action || 'block' })),
         rule_items: hasRuleItems
           ? config.rule_items.map(item => this.parseRuleItem(item))
           : [],
@@ -258,9 +247,9 @@ export default {
         rule_name: this.form.rule_name,
         show_limit_quota_header: Boolean(this.form.show_limit_quota_header),
       }
-      delete config.global_threshold
+      delete config.global_rule
       delete config.rule_items
-      if (this.form.global_enabled) config.global_threshold = { ...this.buildThreshold(this.form.global_threshold.period, this.form.global_threshold.value), penalty_seconds: Number(this.form.global_threshold.penalty_seconds || 0), action: this.form.global_threshold.action }
+      if (this.form.global_items.length) config.global_rule = { ip_header: this.form.ip_header.trim(), rule_items: this.form.global_items.map(item => ({ enabled: item.enabled, kind: item.kind, ...(item.kind === 'status' ? { status_code: Number(item.status_code) } : {}), ...this.buildThreshold(item.period, item.value), penalty_seconds: Number(item.penalty_seconds || 0), action: item.action })) }
       if (this.form.rule_items.length) config.rule_items = this.form.rule_items.map(item => this.buildRuleItem(item))
       return config
     },
@@ -309,6 +298,7 @@ export default {
         : option.dynamicType
       return this.normalizeRuleItem({
         id: createId(),
+        enabled: item.enabled !== false,
         limitType: option.value,
         dynamicValue: actualType === option.dynamicType,
         limitValue: item[actualType] ?? '',
@@ -343,19 +333,23 @@ export default {
         this.$message.warning('请联系管理员在全局配置中配置 Redis 后，再进行规则配置')
         return false
       }
-      if (!this.form.global_enabled && !this.form.rule_items.length && !pluginState.config.block_items?.length) {
-        this.$message.error('请至少添加一条限流或直接封禁规则')
+      if (!this.form.global_items.length && !this.form.rule_items.length && !pluginState.config.list_items?.length) {
+        this.$message.error('请至少添加一条限流或黑白名单规则')
         return false
       }
-      if ((this.form.global_enabled && this.form.global_threshold.action === 'challenge' ||
-        this.form.rule_items.some(item => item.limit_keys.some(key => key.action === 'challenge'))) &&
+      if ((this.form.global_items.some(item => item.enabled && item.action === 'challenge') ||
+        this.form.rule_items.some(item => item.enabled && item.limit_keys.some(key => key.action === 'challenge'))) &&
         !(pluginState.configScope === 'rule' ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.secret)) {
         this.$message.error('请先配置人机验证')
         return false
       }
-      if (this.form.global_enabled) {
-        if (!this.form.global_threshold.period || !Number(this.form.global_threshold.value)) {
-          this.$message.error(`请补全${this.limitScopeLabel}阈值`)
+      if (this.form.ip_header && !/^[A-Za-z0-9-]+$/.test(this.form.ip_header)) {
+        this.$message.error('IP 指定头部名称无效')
+        return false
+      }
+      for (const item of this.form.global_items) {
+        if (!item.period || !Number(item.value) || (item.kind === 'status' && (!Number.isInteger(item.status_code) || item.status_code < 100 || item.status_code > 599))) {
+          this.$message.error(`请补全${this.limitScopeLabel}阈值和状态码`)
           return false
         }
       }
@@ -401,6 +395,7 @@ export default {
     buildRuleItem(item) {
       const actualType = this.getActualLimitType(item)
       return {
+        enabled: item.enabled,
         [actualType]: this.isConsumerType(actualType) ? '' : item.limitValue,
         limit_keys: item.limit_keys.map(keyItem => ({
           key: this.buildLimitKey(keyItem),
@@ -415,6 +410,9 @@ export default {
     },
     addRuleItem() {
       this.form.rule_items.push(this.normalizeRuleItem(createRuleItem()))
+    },
+    addGlobalItem() {
+      this.form.global_items.push(createGlobalItem())
     },
     removeRuleItem(index) {
       this.form.rule_items.splice(index, 1)
@@ -515,6 +513,8 @@ export default {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 12px;
 }
 
@@ -574,11 +574,11 @@ export default {
 
 .add-row {
   color: #86909c;
-  cursor: pointer;
 }
 
 .add-row-content {
   justify-content: center;
+  width: 100%;
 }
 
 .add-row:hover {

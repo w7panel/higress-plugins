@@ -22,7 +22,7 @@ const router = createRouter({
       path: '/blocks',
       name: 'blocks',
       component: BlockView,
-      meta: { title: '直接封禁' },
+      meta: { title: '黑白名单' },
     },
     {
       path: '/challenge',
@@ -31,10 +31,10 @@ const router = createRouter({
       meta: { title: '人机验证' },
     },
     {
-      path: '/response-redis',
-      name: 'response-redis',
+      path: '/system-config',
+      name: 'system-config',
       component: ResponseRedisView,
-      meta: { title: '响应内容与 Redis 配置' },
+      meta: { title: '系统配置' },
     },
     {
       path: '/logs',

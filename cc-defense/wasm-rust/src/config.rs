@@ -6,18 +6,13 @@ use std::{cell::OnceCell, collections::HashMap, net::IpAddr};
 pub struct Config {
     pub rule_name: String,
     pub redis: Redis,
-    #[serde(default)] pub global_threshold: Option<Threshold>,
+    #[serde(default)] pub global_rule: GlobalRule,
     #[serde(default)] pub rule_items: Vec<Rule>,
-    #[serde(default)] pub block_items: Vec<BlockRule>,
+    #[serde(default)] pub list_items: Vec<ListRule>,
     #[serde(default)] pub show_limit_quota_header: bool,
-    #[serde(default = "default_code")] pub rejected_code: u32,
-    #[serde(default = "default_message")] pub rejected_msg: String,
     #[serde(default)] pub failure_mode: FailureMode,
     #[serde(default)] pub challenge: Challenge,
 }
-
-fn default_code() -> u32 { 429 }
-fn default_message() -> String { "Too many requests".into() }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Redis {
@@ -56,8 +51,29 @@ impl Threshold {
 #[serde(rename_all = "snake_case")]
 pub enum Action { #[default] Block, Challenge }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct GlobalRule {
+    #[serde(default)] pub ip_header: String,
+    #[serde(default)] pub rule_items: Vec<GlobalItem>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GlobalKind { Access, Intercept, Status }
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct GlobalItem {
+    #[serde(default = "default_enabled")] pub enabled: bool,
+    pub kind: GlobalKind,
+    #[serde(default)] pub status_code: Option<u32>,
+    #[serde(flatten)] pub threshold: Threshold,
+}
+
+fn default_enabled() -> bool { true }
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Rule {
+    #[serde(default = "default_enabled")] pub enabled: bool,
     #[serde(default)] pub limit_by_header: Option<String>,
     #[serde(default)] pub limit_by_param: Option<String>,
     #[serde(default)] pub limit_by_cookie: Option<String>,
@@ -78,11 +94,14 @@ pub struct LimitKey {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct BlockRule {
+pub struct ListRule {
     #[serde(flatten)] pub rule: Rule,
-    pub duration_seconds: u64,
-    #[serde(default)] pub action: Action,
+    pub action: ListAction,
 }
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum ListAction { Allow, Block }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Challenge {
@@ -114,18 +133,22 @@ pub struct Policies {
 pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
     let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let object = value.as_object_mut().ok_or("configuration must be an object")?;
-    let Some(rules) = object.remove("_rules_") else {
-        return Ok(Policies { default: Some(parse_value(value)?), routes: HashMap::new() });
-    };
-    let shared: Vec<_> = ["redis", "challenge", "rejected_code", "rejected_msg", "failure_mode"]
-        .into_iter().filter_map(|key| object.get(key).cloned().map(|value| (key, value))).collect();
-    let has_default_rules = object.get("global_threshold").is_some_and(|value| !value.is_null())
-        || ["rule_items", "block_items"].into_iter().any(|key| object.get(key)
+    reject_old_fields(object)?;
+    let has_default_rules = object.get("global_rule").and_then(|v| v.get("rule_items"))
+        .and_then(|v| v.as_array()).is_some_and(|v| !v.is_empty())
+        || ["rule_items", "list_items"].into_iter().any(|key| object.get(key)
             .is_some_and(|value| !value.as_array().is_some_and(|items| items.is_empty())));
+    let Some(rules) = object.remove("_rules_") else {
+        return Ok(Policies { default: if has_default_rules { Some(parse_value(value)?) } else { None }, routes: HashMap::new() });
+    };
+    if object.get("redis").is_none() { return Err("global redis is required for route rules".into()); }
+    let shared: Vec<_> = ["redis", "challenge", "failure_mode"]
+        .into_iter().filter_map(|key| object.get(key).cloned().map(|value| (key, value))).collect();
     let default = if has_default_rules { Some(parse_value(value)?) } else { None };
     let mut routes = HashMap::new();
     for mut rule in rules.as_array().ok_or("_rules_ must be an array")?.iter().cloned() {
         let item = rule.as_object_mut().ok_or("route configuration must be an object")?;
+        reject_old_fields(item)?;
         let names = item.remove("_match_route_").ok_or("_match_route_ must be an array")?;
         for (key, value) in &shared { item.insert((*key).to_owned(), value.clone()); }
         let config = parse_value(rule)?;
@@ -140,35 +163,52 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
 }
 
 fn parse_value(value: serde_json::Value) -> Result<Config, String> {
+    reject_old_fields(value.as_object().ok_or("configuration must be an object")?)?;
     let cfg: Config = serde_json::from_value(value).map_err(|e| e.to_string())?;
     if cfg.rule_name.trim().is_empty() || cfg.redis.service_name.trim().is_empty() {
         return Err("rule_name and redis.service_name are required".into());
     }
-    if cfg.global_threshold.is_none() && cfg.rule_items.is_empty() && cfg.block_items.is_empty() {
+    if cfg.global_rule.rule_items.is_empty() && cfg.rule_items.is_empty() && cfg.list_items.is_empty() {
         return Err("at least one protection rule is required".into());
     }
-    if !(100..=599).contains(&cfg.rejected_code) || cfg.redis.service_port == 0 || cfg.redis.timeout == 0 {
-        return Err("invalid response code or Redis settings".into());
+    if cfg.redis.service_port == 0 || cfg.redis.timeout == 0 {
+        return Err("invalid Redis settings".into());
     }
     if !(1..=2_592_000).contains(&cfg.challenge.ttl_seconds) {
         return Err("challenge.ttl_seconds must be between 1 and 2592000".into());
     }
-    if let Some(threshold) = &cfg.global_threshold { validate_threshold(threshold)?; }
+    if !cfg.global_rule.ip_header.is_empty() && !valid_header(&cfg.global_rule.ip_header) {
+        return Err("invalid global IP header".into());
+    }
+    for item in &cfg.global_rule.rule_items {
+        validate_threshold(&item.threshold)?;
+        if matches!(item.kind, GlobalKind::Status) != item.status_code.is_some() {
+            return Err("status rule needs exactly one status_code".into());
+        }
+        if item.status_code.is_some_and(|v| !(100..=599).contains(&v)) {
+            return Err("invalid status_code".into());
+        }
+    }
     for rule in &cfg.rule_items {
         validate_rule(rule)?;
         for item in &rule.limit_keys { validate_threshold(&item.threshold)?; }
     }
-    for item in &cfg.block_items {
+    for item in &cfg.list_items {
         validate_rule(&item.rule)?;
-        if item.duration_seconds == 0 { return Err("block duration must be positive".into()); }
     }
-    let challenge_enabled = cfg.global_threshold.as_ref().is_some_and(|t| t.action == Action::Challenge)
-        || cfg.rule_items.iter().flat_map(|r| &r.limit_keys).any(|k| k.threshold.action == Action::Challenge)
-        || cfg.block_items.iter().any(|b| b.action == Action::Challenge);
+    let challenge_enabled = cfg.global_rule.rule_items.iter().any(|i| i.enabled && i.threshold.action == Action::Challenge)
+        || cfg.rule_items.iter().filter(|r| r.enabled).flat_map(|r| &r.limit_keys).any(|k| k.threshold.action == Action::Challenge);
     if challenge_enabled && cfg.challenge.secret.len() < 32 {
         return Err("challenge.secret must have at least 32 bytes".into());
     }
     Ok(cfg)
+}
+
+fn reject_old_fields(object: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    for key in ["global_threshold", "block_items", "rejected_code", "rejected_msg"] {
+        if object.contains_key(key) { return Err(format!("unsupported old configuration field: {key}")); }
+    }
+    Ok(())
 }
 
 fn validate_threshold(t: &Threshold) -> Result<(), String> {
@@ -189,6 +229,9 @@ fn validate_rule(rule: &Rule) -> Result<(), String> {
     if rule.limit_by_per_ip.as_deref().is_some_and(|v| v != "from-remote-addr" && !v.starts_with("from-header-")) {
         return Err("invalid IP source".into());
     }
+    if rule.limit_by_per_ip.as_deref().and_then(|v| v.strip_prefix("from-header-")).is_some_and(|v| !valid_header(v)) {
+        return Err("invalid IP header".into());
+    }
     for item in &rule.limit_keys {
         if item.key.is_empty() { return Err("rule value is empty".into()); }
         if rule.limit_by_per_ip.is_some() && !ip_valid(&item.key) { return Err("invalid CIDR value".into()); }
@@ -197,6 +240,10 @@ fn validate_rule(rule: &Rule) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn valid_header(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 impl Rule {
@@ -256,25 +303,25 @@ mod tests {
     use super::*;
     #[test]
     fn parses_global_and_dynamic_together() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis.default.svc"},"global_threshold":{"query_per_second":2,"penalty_seconds":60},"rule_items":[{"limit_by_per_ip":"from-remote-addr","limit_keys":[{"key":"192.0.2.0/24","query_per_minute":4}]}]}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis.default.svc"},"global_rule":{"rule_items":[{"kind":"access","query_per_second":2,"penalty_seconds":60}]},"rule_items":[{"limit_by_per_ip":"from-remote-addr","limit_keys":[{"key":"192.0.2.0/24","query_per_minute":4}]}]}"#;
         let cfg = parse(raw).unwrap();
-        assert_eq!(cfg.global_threshold.unwrap().quota(), Some((2,1)));
+        assert_eq!(cfg.global_rule.rule_items[0].threshold.quota(), Some((2,1)));
         assert!(cfg.rule_items[0].match_value("192.0.2.1").is_some());
         assert!(cfg.rule_items[0].match_value("198.51.100.1").is_none());
     }
     #[test]
     fn zero_penalty_disables_punishment() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":2,"penalty_seconds":0},"rule_items":[{"limit_by_param":"cc_probe","limit_keys":[{"key":"test","query_per_second":1,"penalty_seconds":0}]}]}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_rule":{"rule_items":[{"kind":"access","query_per_second":2,"penalty_seconds":0}]},"rule_items":[{"limit_by_param":"cc_probe","limit_keys":[{"key":"test","query_per_second":1,"penalty_seconds":0}]}]}"#;
         let cfg = parse(raw).unwrap();
-        assert_eq!(cfg.global_threshold.unwrap().penalty_seconds, Some(0));
+        assert_eq!(cfg.global_rule.rule_items[0].threshold.penalty_seconds, Some(0));
         assert_eq!(cfg.rule_items[0].limit_keys[0].threshold.penalty_seconds, Some(0));
     }
     #[test]
-    fn direct_block_needs_no_rate_threshold_and_consumer_matches_upstream() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"block_items":[{"limit_by_consumer":"","limit_keys":[{"key":"customer-a"}],"duration_seconds":300}]}"#;
+    fn list_needs_no_rate_threshold_and_consumer_matches_upstream() {
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"list_items":[{"limit_by_consumer":"","limit_keys":[{"key":"customer-a"}],"action":"allow"}]}"#;
         let cfg = parse(raw).unwrap();
-        assert!(cfg.block_items[0].rule.match_value("customer-a").is_some());
-        assert!(cfg.block_items[0].rule.match_value("customer-b").is_none());
+        assert!(cfg.list_items[0].rule.match_value("customer-a").is_some());
+        assert!(cfg.list_items[0].rule.match_value("customer-b").is_none());
     }
     #[test]
     fn dynamic_regex_is_compiled_once_and_matches_literal_prefix() {
@@ -288,34 +335,42 @@ mod tests {
     }
     #[test]
     fn challenge_requires_shared_secret() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":1,"action":"challenge"}}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_rule":{"rule_items":[{"kind":"access","query_per_second":1,"action":"challenge"}]}}"#;
         assert!(parse(raw).unwrap_err().contains("challenge.secret"));
     }
     #[test]
     fn challenge_ttl_defaults_and_rejects_invalid_values() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":1}}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_rule":{"rule_items":[{"kind":"access","query_per_second":1}]}}"#;
         assert_eq!(parse(raw).unwrap().challenge.ttl_seconds, 1800);
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":1},"challenge":{"ttl_seconds":0}}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_rule":{"rule_items":[{"kind":"access","query_per_second":1}]},"challenge":{"ttl_seconds":0}}"#;
         assert!(parse(raw).unwrap_err().contains("challenge.ttl_seconds"));
     }
     #[test]
     fn route_uses_global_shared_settings() {
-        let raw = br#"{"redis":{"service_name":"global-redis"},"challenge":{"level":"click","secret":"abcdefghijklmnopqrstuvwxyz012345"},"rejected_code":403,"rejected_msg":"blocked","failure_mode":"fail_closed","_rules_":[{"_match_route_":["default/cc-test"],"rule_name":"route","redis":{"service_name":"old-redis"},"challenge":{"level":"basic","secret":"old-secret"},"rejected_code":429,"rejected_msg":"old","failure_mode":"fail_open","global_threshold":{"query_per_second":1,"action":"challenge"}}]}"#;
+        let raw = br#"{"redis":{"service_name":"global-redis"},"challenge":{"level":"click","secret":"abcdefghijklmnopqrstuvwxyz012345"},"failure_mode":"fail_closed","_rules_":[{"_match_route_":["default/cc-test"],"rule_name":"route","challenge":{"level":"basic","secret":"old-secret"},"failure_mode":"fail_open","global_rule":{"rule_items":[{"kind":"access","query_per_second":1,"action":"challenge"}]}}]}"#;
         let policies = parse_policies(raw).unwrap();
         let route = &policies.routes["default/cc-test"];
         assert!(policies.default.is_none());
         assert_eq!(route.redis.service_name, "global-redis");
         assert_eq!(route.challenge.secret, "abcdefghijklmnopqrstuvwxyz012345");
-        assert_eq!(route.rejected_code, 403);
-        assert_eq!(route.rejected_msg, "blocked");
         assert!(matches!(route.failure_mode, FailureMode::FailClosed));
     }
     #[test]
     fn parses_higress_route_wrapper_without_global_policy() {
-        let raw = br#"{"_rules_":[{"_match_route_":["default/cc-test"],"rule_name":"cc","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":2}}]}"#;
+        let raw = br#"{"redis":{"service_name":"redis"},"_rules_":[{"_match_route_":["default/cc-test"],"rule_name":"cc","global_rule":{"rule_items":[{"kind":"access","query_per_second":2}]}}]}"#;
         let policies = parse_policies(raw).unwrap();
         assert!(policies.default.is_none());
         assert_eq!(policies.routes["default/cc-test"].rule_name, "cc");
         assert!(parse_policies(br#"{"_rules_":[{"rule_name":"cc"}]}"#).is_err());
+    }
+    #[test]
+    fn validates_new_global_rules_and_rejects_old_yaml() {
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_rule":{"ip_header":"x-forwarded-for","rule_items":[{"kind":"status","status_code":403,"enabled":false,"query_per_minute":5},{"kind":"intercept","query_per_second":2}]}}"#;
+        let cfg = parse(raw).unwrap();
+        assert!(!cfg.global_rule.rule_items[0].enabled);
+        assert_eq!(cfg.global_rule.rule_items[1].threshold.quota(), Some((2, 1)));
+        assert!(parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_rule":{"rule_items":[{"kind":"status","query_per_second":1}]}}"#).unwrap_err().contains("status_code"));
+        assert!(parse_policies(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":1}}"#).err().unwrap().contains("global_threshold"));
+        assert!(parse_policies(br#"{"redis":{"service_name":"redis"}}"#).unwrap().default.is_none());
     }
 }

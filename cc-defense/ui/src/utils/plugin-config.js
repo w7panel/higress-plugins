@@ -36,16 +36,7 @@ function normalizePluginConfig(value) {
   const normalized = {
     rule_name: config.rule_name || createRuleName(),
     show_limit_quota_header: Boolean(config.show_limit_quota_header),
-    rejected_code: Number(config.rejected_code || 429),
-    rejected_msg: config.rejected_msg || 'Too many requests',
     ...config,
-    redis: {
-      service_name: '',
-      service_port: 6379,
-      timeout: 1000,
-      database: 0,
-      ...(config.redis || {}),
-    },
   }
   return normalized
 }
@@ -53,13 +44,7 @@ function normalizePluginConfig(value) {
 export function loadPluginState() {
   const props = getPluginProps()
   const pluginConfig = normalizePluginConfig(props.pluginConfig)
-  const globalConfig = props.configScope === 'rule' ? props.globalPluginConfig || {} : {}
-  pluginState.config = normalizePluginConfig({
-    ...pluginConfig,
-    rejected_code: globalConfig.rejected_code ?? pluginConfig.rejected_code,
-    rejected_msg: globalConfig.rejected_msg ?? pluginConfig.rejected_msg,
-    failure_mode: globalConfig.failure_mode ?? pluginConfig.failure_mode,
-  })
+  pluginState.config = pluginConfig
   pluginState.enabled = props.pluginEnabled ?? props.pluginConfigEnabled ?? props.enabled ?? true
   pluginState.configScope = props.configScope === 'rule' ? 'rule' : 'global'
   pluginState.pluginId = typeof props.pluginId === 'string' ? props.pluginId : ''
@@ -76,14 +61,16 @@ export async function persistPluginConfig(config) {
   if (typeof savePluginConfig !== 'function') {
     throw new Error('当前运行环境未提供 savePluginConfig')
   }
-  const hasRules = Boolean(config.global_threshold || config.rule_items?.length || config.block_items?.length)
+  const hasRules = Boolean(config.global_rule?.rule_items?.length || config.rule_items?.length || config.list_items?.length)
   const enabled = pluginState.configScope === 'rule' ? hasRules : pluginState.enabled
   const saved = clone(config)
+  delete saved.global_threshold
+  delete saved.block_items
+  delete saved.rejected_code
+  delete saved.rejected_msg
   if (pluginState.configScope === 'rule') {
     delete saved.redis
     delete saved.challenge
-    delete saved.rejected_code
-    delete saved.rejected_msg
     delete saved.failure_mode
   }
   await Promise.resolve(savePluginConfig(saved, enabled))

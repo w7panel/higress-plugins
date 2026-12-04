@@ -115,23 +115,13 @@ fn challenge_image(target: u64) -> String {
 
 pub fn page(level: &ChallengeLevel, token: &str, original_path: &str, target: u64) -> String {
     let path = serde_json::to_string(original_path).unwrap_or_else(|_| "\"/\"".into()).replace('<', "\\u003c");
-    let (widget, script) = match level {
-        ChallengeLevel::Basic => (
-            "<p>正在检查浏览器环境，请稍候…</p>",
-            "const id=token.split('.')[0];let proof=0;for(;proof<=1000000;proof++){let hash=2166136261;const value=id+'.'+proof;for(let i=0;i<value.length;i++)hash=Math.imul(hash^value.charCodeAt(i),16777619)>>>0;if((hash&4095)===0)break}if(proof<=1000000)submit(String(proof));else document.getElementById('error').textContent='验证失败，请刷新页面';",
-        ),
-        ChallengeLevel::Click => (
-            "<p>点击图中缺口的中心</p>",
-            "document.getElementById('picture').addEventListener('click',e=>{const box=e.currentTarget.getBoundingClientRect();submit(String(Math.round((e.clientX-box.left)*240/box.width)))});",
-        ),
-        ChallengeLevel::Slider => (
-            "<p>将滑块移到图中缺口的中心</p><input id=\"slider\" type=\"range\" min=\"0\" max=\"239\" value=\"0\" aria-label=\"缺口位置\"><button id=\"submit\" type=\"button\">提交验证</button>",
-            "document.getElementById('submit').addEventListener('click',()=>submit(document.getElementById('slider').value));",
-        ),
-    };
-    let image = if matches!(level, ChallengeLevel::Basic) { String::new() }
-        else { format!("<img id=\"picture\" alt=\"带缺口的验证图片\" src=\"data:image/bmp;base64,{}\">", challenge_image(target)) };
-    format!(r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>人机验证</title><style>body{{font:16px system-ui,sans-serif;max-width:440px;margin:12vh auto;padding:24px;color:#17212f}}main{{padding:28px;border:1px solid #d8e0e9;border-radius:12px}}img{{display:block;width:240px;height:80px;margin-bottom:12px}}input{{display:block;width:240px;margin-bottom:12px}}</style><main><h1>人机验证</h1>{widget}{image}<p id="error" role="alert"></p></main><script>const token='{token}';const path={path};let busy=false;async function submit(proof){{if(busy)return;busy=true;try{{const response=await fetch('{VERIFY_PATH}',{{method:'POST',headers:{{'x-w7-cc-token':token,'x-w7-cc-proof':proof,'x-w7-cc-path':path}},credentials:'same-origin'}});if(response.ok)location.replace(path);else throw Error('验证未通过')}}catch(error){{document.getElementById('error').textContent=error.message;busy=false}}}}{script}</script></html>"#)
+    let level = match level { ChallengeLevel::Basic => "basic", ChallengeLevel::Click => "click", ChallengeLevel::Slider => "slider" };
+    let image = if level == "basic" { String::new() } else { challenge_image(target) };
+    include_str!("../assets/challenge.html")
+        .replace("__TOKEN__", &serde_json::to_string(token).unwrap())
+        .replace("__LEVEL__", &serde_json::to_string(level).unwrap())
+        .replace("__IMAGE__", &serde_json::to_string(&image).unwrap())
+        .replace("__PATH__", &path)
 }
 
 pub fn safe_path(path: &str) -> bool {
@@ -168,7 +158,7 @@ mod tests {
         let (id, _) = token.split_once('.').unwrap();
         let html = page(&ChallengeLevel::Slider, &token, "/orders", target);
         assert_eq!(token.split('.').count(), 3);
-        assert!(html.contains("data:image/bmp;base64,"));
+        assert!(html.contains("const token="));
         assert!(!html.contains(&format!("target={target}")));
         assert!(!proof_valid(&ChallengeLevel::Slider, "browser", target, id));
         assert!(!proof_valid(&ChallengeLevel::Click, "clicked", target, id));

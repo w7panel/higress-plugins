@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>人机验证</title>
+<style>body{font:16px system-ui,sans-serif;max-width:440px;margin:12vh auto;padding:24px;color:#17212f}main{padding:28px;border:1px solid #d8e0e9;border-radius:12px}img{display:block;width:240px;height:80px;margin-bottom:12px}input{display:block;width:240px;margin-bottom:12px}</style>
+<main><h1>人机验证</h1><div id="widget"></div><p id="error" role="alert"></p></main>
+<script>
+const token=__TOKEN__,path=__PATH__,level=__LEVEL__,picture=__IMAGE__;
+let busy=false;
+async function submit(proof){if(busy)return;busy=true;try{const response=await fetch('/.well-known/cc-defense/verify',{method:'POST',headers:{'x-w7-cc-token':token,'x-w7-cc-proof':proof,'x-w7-cc-path':path},credentials:'same-origin'});if(response.ok)location.replace(path);else throw Error('验证未通过')}catch(error){document.getElementById('error').textContent=error.message;busy=false}}
+const widget=document.getElementById('widget');
+if(level==='basic'){
+  widget.textContent='正在检查浏览器环境，请稍候…';
+  const id=token.split('.')[0];let proof=0;
+  for(;proof<=1000000;proof++){let hash=2166136261;const value=id+'.'+proof;for(let i=0;i<value.length;i++)hash=Math.imul(hash^value.charCodeAt(i),16777619)>>>0;if((hash&4095)===0)break}
+  if(proof<=1000000)submit(String(proof));else document.getElementById('error').textContent='验证失败，请刷新页面';
+}else{
+  const prompt=document.createElement('p');prompt.textContent=level==='click'?'点击图中缺口的中心':'将滑块移到图中缺口的中心';widget.append(prompt);
+  const image=document.createElement('img');image.id='picture';image.alt='带缺口的验证图片';image.src='data:image/bmp;base64,'+picture;widget.append(image);
+  if(level==='click')image.addEventListener('click',e=>{const box=e.currentTarget.getBoundingClientRect();submit(String(Math.round((e.clientX-box.left)*240/box.width)))});
+  else{const slider=document.createElement('input');slider.id='slider';slider.type='range';slider.min='0';slider.max='239';slider.value='0';slider.setAttribute('aria-label','缺口位置');widget.append(slider);const button=document.createElement('button');button.type='button';button.textContent='提交验证';button.addEventListener('click',()=>submit(slider.value));widget.append(button)}
+}
+</script>
+</html>

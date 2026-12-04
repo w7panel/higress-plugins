@@ -33,7 +33,8 @@ const periods = { 1: '每秒', 60: '每分钟', 3600: '每小时', 86400: '每�
 const selectors = { header: '请求 Header', param: 'URL 参数', cookie: 'Cookie', consumer: 'Consumer', per_header: '请求 Header', per_param: 'URL 参数', per_cookie: 'Cookie', per_consumer: 'Consumer', per_ip: '源 IP' }
 function ruleName(id = '') {
   const [kind, selector, name] = id.split(':')
-  if (kind === 'global') return `统一限流（${periods[selector] || selector}）`
+  if (kind === 'global') return `全局限流 · 第 ${Number(selector) + 1} 条`
+  if (kind === 'list') return '黑名单'
   const direct = kind === 'block'
   const type = direct ? selector : kind
   if (!selectors[type]) return id || '—'

@@ -1,11 +1,11 @@
 mod config;
 mod challenge;
 
-use config::{Action as RuleAction, Config, FailureMode};
+use config::{Action as RuleAction, Config, FailureMode, GlobalKind, ListAction};
 use proxy_wasm::{hostcalls, traits::{Context, HttpContext, RootContext}, types::{Action, BufferType, ContextType, LogLevel}};
 use sha2::{Digest, Sha256};
 use serde_json::json;
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::UNIX_EPOCH};
+use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc, time::UNIX_EPOCH};
 
 proxy_wasm::main! {{
     proxy_wasm::set_log_level(LogLevel::Info);
@@ -40,15 +40,15 @@ impl RootContext for Root {
         }
     }
     fn create_http_context(&self, context_id: u32) -> Option<Box<dyn HttpContext>> {
-        Some(Box::new(Stream { context_id, policies: self.policies.clone(), config: None }))
+        Some(Box::new(Stream { context_id, policies: self.policies.clone(), config: None, whitelisted: false }))
     }
 }
 
-struct Stream { context_id: u32, policies: Option<Rc<Policies>>, config: Option<Rc<Config>> }
+struct Stream { context_id: u32, policies: Option<Rc<Policies>>, config: Option<Rc<Config>>, whitelisted: bool }
 impl Context for Stream {}
 
 #[derive(Clone)]
-struct Match { key: String, count: u64, window: u64, penalty: u64, action: RuleAction }
+struct Match { key: String, count: u64, window: u64, penalty: u64, action: RuleAction, probe: bool, stop: bool }
 
 impl Stream {
     fn verify_request(&self, cfg: &Rc<Config>) -> Action {
@@ -89,6 +89,12 @@ impl Stream {
         if let Some(rest) = address.strip_prefix('[') { return rest.split(']').next().unwrap_or_default().to_owned(); }
         if address.contains('.') { address.split(':').next().unwrap_or_default().to_owned() } else { address }
     }
+    fn global_ip(&self, cfg: &Config) -> String {
+        if cfg.global_rule.ip_header.is_empty() { return self.source_ip(); }
+        self.get_http_request_header(&cfg.global_rule.ip_header).ok().flatten()
+            .and_then(|value| value.split(',').next().map(str::trim).and_then(|ip| ip.parse::<std::net::IpAddr>().ok()).map(|ip| ip.to_string()))
+            .unwrap_or_else(|| self.source_ip())
+    }
     fn value_for(&self, kind: &str, name: &str) -> Option<String> {
         match kind {
             "header" | "per_header" | "consumer" | "per_consumer" => self.get_http_request_header(name).ok().flatten(),
@@ -110,29 +116,43 @@ impl Stream {
     }
     fn matched(&self, cfg: &Config) -> Vec<Match> {
         let mut found = Vec::new();
-        for block in &cfg.block_items {
-            let Some((kind, name)) = block.rule.selector() else { continue };
-            let Some(value) = self.value_for(kind, name) else { continue };
-            if block.rule.match_value(&value).is_none() { continue; }
-            found.push(Match { key: format!("block:{kind}:{name}:{}", hex::encode(Sha256::digest(value.as_bytes()))),
-                count: 0, window: block.duration_seconds, penalty: block.duration_seconds, action: block.action.clone() });
-        }
-        if let Some(threshold) = &cfg.global_threshold {
-            if let Some((count, window)) = threshold.quota() {
-                found.push(Match { key: format!("global:{window}"), count, window,
-                    penalty: threshold.penalty_seconds.unwrap_or(0), action: threshold.action.clone() });
-            }
-        }
         for rule in &cfg.rule_items {
+            if !rule.enabled { continue; }
             let Some((kind, name)) = rule.selector() else { continue };
             let Some(value) = self.value_for(kind, name) else { continue };
             let Some(item) = rule.match_value(&value) else { continue };
             let Some((count, window)) = item.threshold.quota() else { continue };
             found.push(Match { key: format!("{kind}:{name}:{window}:{}", hex::encode(Sha256::digest(value.as_bytes()))),
-                count, window, penalty: item.threshold.penalty_seconds.unwrap_or(0), action: item.threshold.action.clone() });
+                count, window, penalty: item.threshold.penalty_seconds.unwrap_or(0), action: item.threshold.action.clone(), probe: false, stop: false });
         }
-        found
+        if !found.is_empty() { return found; }
+        let ip = self.global_ip(cfg);
+        cfg.global_rule.rule_items.iter().enumerate().filter_map(|(index, item)| {
+            if !item.enabled { return None; }
+            let (count, window) = item.threshold.quota()?;
+            Some(Match { key: global_key(index, item, &ip), count, window,
+                penalty: item.threshold.penalty_seconds.unwrap_or(0), action: item.threshold.action.clone(),
+                probe: !matches!(item.kind, GlobalKind::Access), stop: true })
+        }).collect()
     }
+}
+
+fn list_action(cfg: &Config, value_for: impl Fn(&str, &str) -> Option<String>) -> Option<ListAction> {
+    let mut blocked = false;
+    for item in &cfg.list_items {
+        if !item.rule.enabled { continue; }
+        let Some((kind, name)) = item.rule.selector() else { continue };
+        let Some(value) = value_for(kind, name) else { continue };
+        if item.rule.match_value(&value).is_none() { continue; }
+        if item.action == ListAction::Allow { return Some(ListAction::Allow); }
+        blocked = true;
+    }
+    blocked.then_some(ListAction::Block)
+}
+
+fn global_key(index: usize, item: &config::GlobalItem, ip: &str) -> String {
+    let (count, window) = item.threshold.quota().expect("validated threshold");
+    format!("global:{index}:{:?}:{:?}:{count}:{window}:{}", item.kind, item.status_code, hex::encode(Sha256::digest(ip.as_bytes())))
 }
 
 impl HttpContext for Stream {
@@ -150,9 +170,34 @@ impl HttpContext for Stream {
             }
             return self.verify_request(cfg);
         }
+        match list_action(cfg, |kind, name| self.value_for(kind, name)) {
+            Some(ListAction::Allow) => { self.whitelisted = true; return Action::Continue; },
+            Some(ListAction::Block) => {
+                count_global_event(cfg, &self.global_ip(cfg), Some(403), true);
+                LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(self.context_id); });
+                let event = json!({
+                    "log_type": "cc_event",
+                    "route_namespace": self.get_property(vec!["route_name"]).ok().flatten().and_then(|v| String::from_utf8(v).ok()).unwrap_or_default().split('/').next().unwrap_or_default(),
+                    "authority": self.get_http_request_header(":authority").ok().flatten().unwrap_or_default(),
+                    "path": path.split('?').next().unwrap_or_default().chars().take(1024).collect::<String>(),
+                    "method": self.get_http_request_header(":method").ok().flatten().unwrap_or_default(),
+                    "source_ip": self.source_ip(),
+                    "rule_id": "list:black",
+                    "status_code": 403,
+                    "action": "block",
+                    "trigger_count": 1,
+                    "pass_count": 0,
+                    "request_raw": format!("{} {}", self.get_http_request_header(":method").ok().flatten().unwrap_or_default(), path.split('?').next().unwrap_or_default()).chars().take(1024).collect::<String>(),
+                });
+                hostcalls::log(LogLevel::Warn, &format!("CC_EVENT_JSON:{event}")).ok();
+                hostcalls::send_http_response(403, vec![("content-type", "text/html; charset=utf-8")], Some(include_str!("../assets/blocked.html").as_bytes())).ok();
+                return Action::Pause;
+            },
+            None => {},
+        }
         let matches = self.matched(cfg);
         if matches.is_empty() { return Action::Continue; }
-        let ip = self.source_ip(); let agent = self.user_agent();
+        let ip = self.source_ip(); let counter_ip = self.global_ip(cfg); let agent = self.user_agent();
         let authority = self.get_http_request_header(":authority").ok().flatten().unwrap_or_default();
         let method = self.get_http_request_header(":method").ok().flatten().unwrap_or_default();
         let route_namespace = self.get_property(vec!["route_name"]).ok().flatten()
@@ -165,7 +210,7 @@ impl HttpContext for Stream {
         match redis_call(&cluster, &query) {
             Ok(callout) => {
                 PENDING.with(|pending| { pending.borrow_mut().insert(callout, Pending {
-                    context_id: self.context_id, config: Rc::clone(cfg), matches, cookie_valid, ip, agent,
+                    context_id: self.context_id, config: Rc::clone(cfg), matches, cookie_valid, ip, counter_ip, agent,
                     path, authority, method, route_namespace,
                 }); });
                 Action::Pause
@@ -180,6 +225,16 @@ impl HttpContext for Stream {
         }
     }
     fn on_http_response_headers(&mut self, _: usize, _: bool) -> Action {
+        let local_response = LOCAL_RESPONSE.with(|responses| responses.borrow_mut().remove(&self.context_id));
+        if !self.whitelisted && !local_response {
+            if let Some(cfg) = &self.config {
+                let status = self.get_http_response_header(":status").ok().flatten().and_then(|v| v.parse::<u32>().ok());
+                if let Some(status) = status {
+                    let ip = self.global_ip(cfg);
+                    count_global_event(cfg, &ip, Some(status), false);
+                }
+            }
+        }
         QUOTA.with(|quota| {
             if let Some((limit, remaining)) = quota.borrow_mut().remove(&self.context_id) {
                 if self.config.as_ref().is_some_and(|c| c.show_limit_quota_header) {
@@ -192,11 +247,12 @@ impl HttpContext for Stream {
     }
     fn on_log(&mut self) {
         QUOTA.with(|quota| { quota.borrow_mut().remove(&self.context_id); });
+        LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().remove(&self.context_id); });
     }
 }
 
 struct Pending { context_id: u32, config: Rc<Config>, matches: Vec<Match>, cookie_valid: bool,
-    ip: String, agent: String, path: String, authority: String, method: String, route_namespace: String }
+    ip: String, counter_ip: String, agent: String, path: String, authority: String, method: String, route_namespace: String }
 struct VerifyPending { context_id: u32, config: Rc<Config>, ip: String, agent: String, path: String, secure: bool, proof_valid: bool }
 
 fn verification_cookie(token: &str, secure: bool, ttl: u64) -> String {
@@ -207,6 +263,7 @@ thread_local! {
     static PENDING: RefCell<HashMap<u32, Pending>> = RefCell::new(HashMap::new());
     static VERIFY_PENDING: RefCell<HashMap<u32, VerifyPending>> = RefCell::new(HashMap::new());
     static QUOTA: RefCell<HashMap<u32, (i64, i64)>> = RefCell::new(HashMap::new());
+    static LOCAL_RESPONSE: RefCell<HashSet<u32>> = RefCell::new(HashSet::new());
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -253,29 +310,36 @@ fn resp_command(args: &[String]) -> Vec<u8> {
 
 const RATE_SCRIPT: &str = r#"
 local out = {}
+local stopped = false
 for i=1,#KEYS/2 do
   local key, ban = KEYS[2*i-1], KEYS[2*i]
-  local limit, window, penalty = tonumber(ARGV[3*i-2]), tonumber(ARGV[3*i-1]), tonumber(ARGV[3*i])
-  local ban_ttl = redis.call('TTL', ban)
-  if ban_ttl > 0 then
+  local limit, window, penalty, probe, stop = tonumber(ARGV[5*i-4]), tonumber(ARGV[5*i-3]), tonumber(ARGV[5*i-2]), tonumber(ARGV[5*i-1]), tonumber(ARGV[5*i])
+  local ban_ttl = stopped and 0 or redis.call('TTL', ban)
+  if stopped then
+    table.insert(out, {0, 0, limit, 0})
+  elseif ban_ttl > 0 then
     table.insert(out, {1, ban_ttl, limit, 0})
+    if stop == 1 then stopped = true end
   else
     local count = tonumber(redis.call('GET', key) or '0')
-    if count <= limit then
+    if probe == 0 and count <= limit then
       count = redis.call('INCR', key)
       if count == 1 then redis.call('EXPIRE', key, window) end
     end
     local ttl = redis.call('TTL', key)
-    if count > limit and penalty > 0 then
+    local exceeded = (probe == 1 and count >= limit) or (probe == 0 and count > limit)
+    if exceeded and penalty > 0 then
       redis.call('SET', ban, '1', 'EX', penalty)
       redis.call('DEL', key)
       ttl = penalty
     end
-    table.insert(out, {count > limit and 1 or 0, ttl, limit, count})
+    table.insert(out, {exceeded and 1 or 0, ttl, limit, count})
+    if exceeded and stop == 1 then stopped = true end
   end
 end
 return out
 "#;
+const EVENT_SCRIPT: &str = "for i=1,#KEYS do local n=redis.call('INCR',KEYS[i]); if n==1 then redis.call('EXPIRE',KEYS[i],tonumber(ARGV[i])) end end return 1";
 const NONCE_SCRIPT: &str = "if redis.call('SET',KEYS[1],'1','NX','EX',120) then return 1 else return 0 end";
 
 #[cfg(target_arch = "wasm32")]
@@ -306,9 +370,32 @@ fn rate_query(cfg: &Config, matches: &[Match]) -> Vec<u8> {
         args.push(format!("higress-cluster-key-rate-limit:{{{tag}}}:{id}:ban"));
     }
     for item in matches {
-        args.extend([item.count.to_string(), item.window.to_string(), item.penalty.to_string()]);
+        args.extend([item.count.to_string(), item.window.to_string(), item.penalty.to_string(), (item.probe as u8).to_string(), (item.stop as u8).to_string()]);
     }
     resp_command(&args)
+}
+
+fn count_global_event(cfg: &Config, ip: &str, status: Option<u32>, intercepted: bool) {
+    let tag = hex::encode(Sha256::digest(cfg.rule_name.as_bytes()));
+    let events: Vec<_> = cfg.global_rule.rule_items.iter().enumerate().filter_map(|(index, item)| {
+        if !item.enabled { return None; }
+        let matches = match item.kind {
+            GlobalKind::Access => false,
+            GlobalKind::Intercept => intercepted,
+            GlobalKind::Status => status == item.status_code,
+        };
+        matches.then(|| (global_key(index, item, ip), item.threshold.quota().unwrap().1))
+    }).collect();
+    if events.is_empty() { return; }
+    let mut args = vec!["EVAL".into(), EVENT_SCRIPT.into(), events.len().to_string()];
+    for (key, _) in &events {
+        let id = hex::encode(Sha256::digest(key.as_bytes()));
+        args.push(format!("higress-cluster-key-rate-limit:{{{tag}}}:{id}:count"));
+    }
+    for (_, window) in &events { args.push(window.to_string()); }
+    if let Err(code) = redis_call(&cluster_name(cfg), &resp_command(&args)) {
+        hostcalls::log(LogLevel::Warn, &format!("cc event count failed: {code}")).ok();
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -377,18 +464,22 @@ pub extern "C" fn proxy_on_redis_call_response(_plugin_context_id: u32, callout_
             let cfg = &pending.config;
             if pending.matches[index].action == RuleAction::Challenge {
                 if pending.cookie_valid { emit_event(&pending, index, "pass", 200); hostcalls::resume_http_request().ok(); return; }
-                emit_event(&pending, index, "challenge", 403);
                 let now = hostcalls::get_current_time().ok().and_then(|v| v.duration_since(UNIX_EPOCH).ok()).map(|v| v.as_secs()).unwrap_or(0);
                 let Some(nonce) = challenge::issue_nonce(&cfg.challenge.secret, &pending.ip, &pending.agent, now) else {
                     hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok(); return;
                 };
                 let target = challenge::check_nonce(&nonce, &cfg.challenge.secret, &pending.ip, &pending.agent, now).map(|(_, target)| target).unwrap_or(0);
                 let body = challenge::page(&cfg.challenge.level, &nonce, &pending.path, target);
+                count_global_event(cfg, &pending.counter_ip, Some(403), true);
+                LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(pending.context_id); });
+                emit_event(&pending, index, "challenge", 403);
                 hostcalls::send_http_response(403, vec![("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store")], Some(body.as_bytes())).ok();
                 return;
             }
-            emit_event(&pending, index, "block", cfg.rejected_code);
-            hostcalls::send_http_response(cfg.rejected_code, vec![("content-type", "text/plain; charset=utf-8"), ("X-RateLimit-Reset", &ttl.to_string())], Some(cfg.rejected_msg.as_bytes())).ok();
+            count_global_event(cfg, &pending.counter_ip, Some(403), true);
+            LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(pending.context_id); });
+            emit_event(&pending, index, "block", 403);
+            hostcalls::send_http_response(403, vec![("content-type", "text/html; charset=utf-8"), ("X-RateLimit-Reset", &ttl.to_string())], Some(include_str!("../assets/blocked.html").as_bytes())).ok();
             return;
         }
         if let Some((_, _, limit, count)) = tuples.into_iter().min_by_key(|r| r.2 - r.3) {
@@ -415,11 +506,18 @@ mod tests {
     }
     #[test]
     fn redis_command_uses_one_cluster_hash_slot() {
-        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":2}}"#).unwrap();
-        let query = String::from_utf8(rate_query(&cfg, &[Match { key: "global:1".into(), count: 2, window: 1, penalty: 10, action: RuleAction::Block }])).unwrap();
+        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_rule":{"rule_items":[{"kind":"access","query_per_second":2}]}}"#).unwrap();
+        let query = String::from_utf8(rate_query(&cfg, &[Match { key: "global:1".into(), count: 2, window: 1, penalty: 10, action: RuleAction::Block, probe: false, stop: true }])).unwrap();
         assert_eq!(query.matches("{\r\n").count(), 0);
         assert!(query.contains("higress-cluster-key-rate-limit:{"));
         assert!(query.contains("$4\r\nEVAL\r\n"));
+        assert_ne!(global_key(0, &cfg.global_rule.rule_items[0], "192.0.2.1"), global_key(0, &cfg.global_rule.rule_items[0], "192.0.2.2"));
+    }
+    #[test]
+    fn whitelist_wins_even_when_blacklist_comes_first() {
+        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"list_items":[{"limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"block"},{"limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"allow"}]}"#).unwrap();
+        assert_eq!(list_action(&cfg, |_, _| Some("alice".into())), Some(ListAction::Allow));
+        assert_eq!(list_action(&cfg, |_, _| Some("bob".into())), None);
     }
     #[test]
     fn parses_nested_redis_reply() {
