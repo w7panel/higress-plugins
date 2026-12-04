@@ -5,7 +5,7 @@ metadata:
   namespace: {{ .Values.namespace }}
   annotations:
     higress.io/wasm-plugin-title: "CC防护"
-    higress.io/wasm-plugin-description: "Rust CC 防护：集群限流、惩罚封禁与人机验证"
+    higress.io/wasm-plugin-description: "Rust CC 防护：按 IP 限流、黑白名单与人机验证"
     w7.cc/plugin-support-global: "true"
     w7.cc/plugin-support-rule: "true"
   labels:

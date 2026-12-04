@@ -1,24 +1,8 @@
 <template>
   <section class="settings-page">
-    <div class="settings-section">
-      <h2>响应内容</h2>
-      <a-form :model="form" layout="vertical" class="settings-form">
-        <a-form-item label="限流返回码">
-          <a-input-number v-model="form.rejected_code" :min="100" :max="599" class="full-control" />
-        </a-form-item>
-        <a-form-item label="限流返回内容">
-          <a-textarea
-            v-model="form.rejected_msg"
-            :spellcheck="false"
-            placeholder="请输入返回内容"
-            :auto-size="{ minRows: 5, maxRows: 12 }"
-          />
-        </a-form-item>
-      </a-form>
-    </div>
-
-    <div class="settings-section">
-      <h2>Redis 配置</h2>
+    <a-alert v-if="pluginState.configScope !== 'global'" type="info">系统配置由管理员在全局配置中设置。</a-alert>
+    <div v-else class="settings-section">
+      <h2>系统配置 · Redis</h2>
       <a-form :model="form" layout="vertical" class="settings-form">
         <div class="form-grid">
           <a-form-item label="服务地址或 IP" class="grid-span-2">
@@ -44,10 +28,11 @@
             <a-input-number v-model="form.redis.database" :min="0" class="full-control" />
           </a-form-item>
         </div>
+        <a-form-item label="Redis 故障时"><a-select v-model="form.failure_mode"><a-option value="fail_open">放行请求</a-option><a-option value="fail_closed">拒绝请求</a-option></a-select></a-form-item>
       </a-form>
     </div>
 
-    <div class="page-actions">
+    <div v-if="pluginState.configScope === 'global'" class="page-actions">
       <a-button type="primary" :loading="saving" @click="submit">保存配置</a-button>
     </div>
   </section>
@@ -61,9 +46,9 @@ export default {
     const config = clone(pluginState.config)
     return {
       saving: false,
+      pluginState,
       form: {
-        rejected_code: Number(config.rejected_code || 429),
-        rejected_msg: config.rejected_msg || 'Too many requests',
+        failure_mode: config.failure_mode || 'fail_open',
         redis: {
           service_name: config?.redis?.service_name || '',
           service_port: Number(config?.redis?.service_port || 6379),
@@ -77,10 +62,6 @@ export default {
   },
   methods: {
     validate() {
-      if (Number(this.form.rejected_code) < 100 || Number(this.form.rejected_code) > 599) {
-        this.$message.error('限流返回码必须在 100 到 599 之间')
-        return false
-      }
       if (!this.form.redis.service_name) {
         this.$message.error('请输入 Redis 服务地址或 IP')
         return false
@@ -90,8 +71,7 @@ export default {
     buildConfig() {
       const config = {
         ...clone(pluginState.config),
-        rejected_code: Number(this.form.rejected_code || 429),
-        rejected_msg: this.form.rejected_msg || 'Too many requests',
+        failure_mode: this.form.failure_mode,
         redis: {
           service_name: this.form.redis.service_name,
           service_port: Number(this.form.redis.service_port || 6379),
@@ -104,6 +84,7 @@ export default {
       return config
     },
     async submit() {
+      if (pluginState.configScope !== 'global') return
       if (!this.validate()) return
       this.saving = true
       try {
