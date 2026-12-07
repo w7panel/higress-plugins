@@ -27,8 +27,10 @@ spec:
           location: normal
           is_default: 1
           icon_svg:
-            - {type: svg, viewBox: "0 0 48 48"}
-            - {type: path, fill-rule: evenodd, clip-rule: evenodd, fill: currentColor, d: "M24.714 1.132a2 2 0 00-1.428 0l-17 6.5A2 2 0 005 9.5V31a2 2 0 00.815 1.611l17 12.5a2 2 0 002.37 0l17-12.5A2 2 0 0043 31V9.5a2 2 0 00-1.286-1.868l-17-6.5zM9 29.988V10.877L24 5.14l15 5.736v19.111l-15 11.03-15-11.03zM16 14v16.5h4V14h-4zm7 2v-2h6.5a5.5 5.5 0 110 11H27v5.5h-4V16zm4 5h2.5a1.5 1.5 0 000-3H27v3z"}
+            - {type: svg, viewBox: "0 0 48 48", fill: none, stroke: currentColor, stroke-width: 4, stroke-linecap: butt, stroke-linejoin: miter}
+            - {type: path, d: "M24 6c7 4 16 5 16 5v15s-2 12-16 16.027C10 38 8 26 8 26V11s9-1 16-5Z"}
+            - {type: path, d: "M17.5 16v15"}
+            - {type: path, d: "M23.5 16v15 M23.5 18 h4.5 a 4 4 0 0 1 0 8 h-4.5"}
         - {title: 黑白名单, do: "#/blocks", location: normal, is_default: 0}
         - {title: 人机验证, do: "#/challenge", location: normal, is_default: 0}
         - {title: 系统配置, do: "#/system-config", location: normal, is_default: 0}
@@ -44,8 +46,10 @@ spec:
           location: normal
           is_default: 1
           icon_svg:
-            - {type: svg, viewBox: "0 0 48 48"}
-            - {type: path, fill-rule: evenodd, clip-rule: evenodd, fill: currentColor, d: "M24.714 1.132a2 2 0 00-1.428 0l-17 6.5A2 2 0 005 9.5V31a2 2 0 00.815 1.611l17 12.5a2 2 0 002.37 0l17-12.5A2 2 0 0043 31V9.5a2 2 0 00-1.286-1.868l-17-6.5zM9 29.988V10.877L24 5.14l15 5.736v19.111l-15 11.03-15-11.03zM16 14v16.5h4V14h-4zm7 2v-2h6.5a5.5 5.5 0 110 11H27v5.5h-4V16zm4 5h2.5a1.5 1.5 0 000-3H27v3z"}
+            - {type: svg, viewBox: "0 0 48 48", fill: none, stroke: currentColor, stroke-width: 4, stroke-linecap: butt, stroke-linejoin: miter}
+            - {type: path, d: "M24 6c7 4 16 5 16 5v15s-2 12-16 16.027C10 38 8 26 8 26V11s9-1 16-5Z"}
+            - {type: path, d: "M17.5 16v15"}
+            - {type: path, d: "M23.5 16v15 M23.5 18 h4.5 a 4 4 0 0 1 0 8 h-4.5"}
         - {title: 黑白名单, do: "#/blocks", location: normal, is_default: 0}
         - {title: 防护日志, do: "#/logs", location: normal, is_default: 0}
   config-v2:
