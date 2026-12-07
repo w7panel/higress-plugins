@@ -7,15 +7,27 @@
     </div>
     <template v-else>
     <div class="filters">
-      <a-select v-model="view" aria-label="日志视图" @change="search"><a-option value="events">汇总事件</a-option><a-option value="logs">逐条日志</a-option></a-select>
       <a-input v-if="pluginState.configScope === 'global'" v-model="domain" placeholder="域名" allow-clear @press-enter="search" />
       <a-input v-model="sourceIp" placeholder="源 IP" allow-clear @press-enter="search" />
       <a-input v-model="keyword" placeholder="请求路径" allow-clear @press-enter="search" />
       <a-range-picker v-model="range" show-time value-format="YYYY-MM-DD HH:mm:ss" @change="search" />
       <a-button type="primary" :loading="loading" @click="search">查询</a-button>
     </div>
+    <a-tabs v-model:active-key="view" @change="search">
+      <a-tab-pane key="events" title="攻击事件" />
+      <a-tab-pane key="logs" title="攻击日志" />
+    </a-tabs>
     <a-alert v-if="error" type="error">{{ error }}</a-alert>
-    <a-table :columns="columns" :data="rows" :loading="loading" row-key="key" :pagination="false" :scroll="{ x: 960 }" />
+    <a-table :columns="columns" :data="rows" :loading="loading" row-key="key" :pagination="false" :scroll="{ x: 960 }">
+      <template #request="{ record }">
+        <div>{{ record.request }}</div>
+        <small v-if="view === 'logs'">{{ record.method || '—' }} · {{ record.status || '—' }}</small>
+      </template>
+      <template #rule="{ record }">
+        <div>{{ record.ruleId || '—' }}</div>
+        <a-tooltip :content="record.ruleDetail || '—'"><small class="rule-detail">{{ record.ruleDetail || '—' }}</small></a-tooltip>
+      </template>
+    </a-table>
     <div class="pager"><a-button :disabled="page <= 1 || loading" @click="changePage(-1)">上一页</a-button><span>第 {{ page }} 页</span><a-button :disabled="!hasMore || loading" @click="changePage(1)">下一页</a-button></div>
     </template>
   </section>
@@ -28,29 +40,17 @@ import { openTrafficInstall, trafficInstalled } from '@/utils/traffic-metrics.mj
 const dateTime = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`
 const startOfToday = () => { const date = new Date(); date.setHours(0, 0, 0, 0); return date }
 const displayTime = value => value && !Number.isNaN(new Date(value).getTime()) ? dateTime(new Date(value)) : '—'
-const actionNames = { block: '禁止访问', challenge: '人机验证', pass: '验证通过' }
-const periods = { 1: '每秒', 60: '每分钟', 3600: '每小时', 86400: '每天' }
-const selectors = { header: '请求 Header', param: 'URL 参数', cookie: 'Cookie', consumer: 'Consumer', per_header: '请求 Header', per_param: 'URL 参数', per_cookie: 'Cookie', per_consumer: 'Consumer', per_ip: '源 IP' }
-function ruleName(id = '') {
-  const [kind, selector, name] = id.split(':')
-  if (kind === 'global') return `全局限流 · 第 ${Number(selector) + 1} 条`
-  if (kind === 'list') return '黑名单'
-  const direct = kind === 'block'
-  const type = direct ? selector : kind
-  if (!selectors[type]) return id || '—'
-  const field = type === 'per_ip' ? selectors[type] : `${selectors[type]} ${direct ? name : selector}`
-  return `${direct ? '直接封禁' : '动态限流'} · ${field}${direct ? '' : `（${periods[name] || name}）`}`
-}
+const actionNames = { block: '禁止访问', challenge: '人机验证', pass: '验证通过', observe: '观察放行' }
 const columns = {
   events: [
-    { title: '源 IP', dataIndex: 'sourceIp', width: 130 }, { title: '请求信息', dataIndex: 'request' },
-    { title: '触发次数', dataIndex: 'triggerCount' }, { title: '通过次数', dataIndex: 'passCount' },
-    { title: '开始时间', dataIndex: 'startTime', width: 175 }, { title: '持续时间', dataIndex: 'duration' },
+    { title: '源 IP', dataIndex: 'sourceIp', width: 130 }, { title: '请求信息', slotName: 'request' },
+    { title: '攻击次数', dataIndex: 'attacks' }, { title: '持续时间', dataIndex: 'duration' },
+    { title: '执行动作', dataIndex: 'action', width: 110 }, { title: '开始时间', dataIndex: 'startTime', width: 175 },
   ],
   logs: [
-    { title: '时间', dataIndex: 'time', width: 175 }, { title: '源 IP', dataIndex: 'sourceIp', width: 130 },
-    { title: '请求信息', dataIndex: 'request', width: 180 }, { title: '处理动作', dataIndex: 'action', width: 100 },
-    { title: '状态码', dataIndex: 'status', width: 80 }, { title: '触发规则', dataIndex: 'ruleLabel', width: 260 },
+    { title: '源 IP', dataIndex: 'sourceIp', width: 130 },
+    { title: '请求信息', slotName: 'request', width: 260 }, { title: '触发规则', slotName: 'rule', width: 260 },
+    { title: '执行动作', dataIndex: 'action', width: 110 }, { title: '时间', dataIndex: 'time', width: 175 },
   ],
 }
 
@@ -93,8 +93,8 @@ export default {
         const data = payload?.data
         if (!Array.isArray(data?.list)) throw new Error('日志响应格式无效')
         this.hasMore = !!data.hasMore
-        this.rows = data.list.map((row, index) => ({ ...row, key: `${this.page}-${index}`, request: `${row.domain || ''}${row.path || ''}`,
-          action: actionNames[row.action] || row.action || '—', ruleLabel: ruleName(row.ruleId),
+        this.rows = data.list.map((row, index) => ({ ...row, key: `${this.page}-${index}`, request: this.view === 'events' ? (row.domain || '—') : `${row.domain || ''}${row.path || ''}`,
+          action: actionNames[row.action] || row.action || '—',
           time: displayTime(row.time), startTime: displayTime(row.startTime),
           duration: row.startTime && row.time ? `${Math.max(0, Math.ceil((new Date(row.time) - new Date(row.startTime)) / 1000))} 秒` : '—' }))
       } catch (error) { this.rows = []; this.hasMore = false; this.error = error.message || '查询失败' }
@@ -104,4 +104,4 @@ export default {
 }
 </script>
 
-<style scoped>.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}.metrics-empty{display:flex;align-items:center;justify-content:center;min-height:360px}</style>
+<style scoped>.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}.metrics-empty{display:flex;align-items:center;justify-content:center;min-height:360px}small{color:#86909c}.rule-detail{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style>

@@ -1,612 +1,208 @@
 <template>
-  <section class="rate-page">
-    <a-alert v-if="!redisConfigured" type="warning" class="redis-alert">
-      当前未配置 Redis，暂不能配置限流规则。请联系管理员在全局配置中配置 Redis 后，再进行规则配置。
-    </a-alert>
-    <div :class="{ 'config-disabled': !redisConfigured }">
-      <a-form ref="formRef" :model="form" auto-label-width class="rate-form">
-      <a-form-item label="限流调试">
-        <a-switch v-model="form.show_limit_quota_header" />
-        <template #extra>开启后将在响应头中返回限流剩余额度，便于联调和排查。</template>
-      </a-form-item>
-
-      <div class="mode-box">
-        <a-form-item :label="limitScopeLabel">
-          <a-button type="primary" @click="addGlobalItem">新增全局限流</a-button>
-          <template #extra>多条规则为 OR 关系；先命中的拦截规则会终止后续检查。默认按来源 IP 分开计数。</template>
-        </a-form-item>
-        <a-form-item label="IP 指定头部"><a-input v-model="form.ip_header" class="medium-control" placeholder="如 x-forwarded-for" /><template #extra>留空时使用连接来源 IP；指定头部的第一个 IP 无效时也使用连接来源 IP。</template></a-form-item>
-        <article v-for="(item, index) in form.global_items" :key="item.id" class="strategy-card">
-          <div class="card-actions"><strong>全局规则 {{ index + 1 }}</strong><span>启用 <a-switch v-model="item.enabled" :aria-label="`启用全局规则 ${index + 1}`" /></span><a-button status="danger" type="text" @click="form.global_items.splice(index, 1)">删除</a-button></div>
-          <a-form-item label="计数类型"><a-select v-model="item.kind" class="threshold-control"><a-option value="access">按访问次数</a-option><a-option value="intercept">按拦截次数</a-option><a-option value="status">按状态码次数</a-option></a-select></a-form-item>
-          <a-form-item v-if="item.kind === 'status'" label="状态码"><a-input-number v-model="item.status_code" :min="100" :max="599" class="threshold-control" /></a-form-item>
-          <a-form-item label="限流策略"><div class="inline-controls"><a-select v-model="item.period" class="threshold-control"><a-option v-for="option in thresholdOptions" :key="option.value" :label="option.label" :value="option.value" /></a-select><a-input-number v-model="item.value" :min="1" class="threshold-control" /></div></a-form-item>
-          <a-form-item label="惩罚封禁"><div class="inline-controls"><a-input-number v-model="item.penalty_seconds" :min="0" class="threshold-control" /><span>秒，0 为关闭</span></div></a-form-item>
-          <a-form-item label="处理动作"><a-select v-model="item.action" class="threshold-control"><a-option value="block">禁止访问</a-option><a-option value="challenge">人机验证</a-option></a-select></a-form-item>
-        </article>
+  <section class="page">
+    <a-alert v-if="!redisConfigured" type="warning">请先在系统配置中设置 Redis。</a-alert>
+    <section class="panel">
+      <h3>开关配置</h3>
+      <div class="row"><strong>防护开关</strong><a-switch v-model="enabled" :disabled="followingGlobal" />
+        <a-popconfirm v-if="isDomain" content="跟随全局会清除当前域名的 CC 规则，确定吗？" @ok="followingGlobal = true">
+          <a-checkbox :model-value="followingGlobal" @change="value => { if (!value) followingGlobal = false }">跟随全局</a-checkbox>
+        </a-popconfirm>
       </div>
-
-      <div class="mode-box">
-        <a-form-item label="动态限流策略">
-          <div class="strategy-list">
-            <a-button type="primary" class="create-button" @click="addRuleItem">新建策略</a-button>
-
-            <article v-for="(item, index) in form.rule_items" :key="item.id" class="strategy-card">
-              <div class="card-actions">
-                <span class="strategy-title">设置块 {{ index + 1 }}</span>
-                <span>启用 <a-switch v-model="item.enabled" :aria-label="`启用动态规则 ${index + 1}`" /></span>
-                <a-button status="danger" type="text" @click="removeRuleItem(index)">删除设置块</a-button>
-              </div>
-
-              <a-form-item label="限流类型">
-                <div class="limit-type-row">
-                  <a-select
-                    v-model="item.limitType"
-                    placeholder="请选择限流类型"
-                    class="medium-control"
-                    @change="handleLimitTypeChange(item)"
-                  >
-                    <a-option
-                      v-for="option in limitTypeOptions"
-                      :key="option.value"
-                      :label="option.label"
-                      :value="option.value"
-                    />
-                  </a-select>
-                  <a-checkbox
-                    v-model="item.dynamicValue"
-                    :disabled="isDynamicValueLocked(item)"
-                    @change="handleDynamicValueChange(item)"
-                  >
-                    <div style="width: 50px">
-                      动态值
-                    </div>
-                  </a-checkbox>
-                </div>
-              </a-form-item>
-
-              <a-form-item label="匹配名称">
-                <a-select
-                  v-if="isIpType(getActualLimitType(item))"
-                  v-model="item.limitValue"
-                  placeholder="请选择 IP 来源"
-                  class="medium-control"
-                >
-                  <a-option v-for="option in ipSourceOptions" :key="option" :label="option" :value="option" />
-                </a-select>
-                <a-input
-                  v-else
-                  v-model="item.limitValue"
-                  :disabled="isConsumerType(getActualLimitType(item))"
-                  :placeholder="limitValuePlaceholder(getActualLimitType(item))"
-                  class="medium-control"
-                />
-              </a-form-item>
-
-              <div class="table-scroll">
-                <table class="config-table">
-                  <thead>
-                    <tr>
-                      <th class="key-column">Key</th>
-                      <th>周期</th>
-                      <th class="number-column">阈值<span class="danger-text">（次）</span></th>
-                      <th class="number-column">惩罚（秒）</th><th>动作</th>
-                      <th class="operation-column">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="(limitKey, keyIndex) in item.limit_keys" :key="limitKey.id">
-                      <td>
-                        <div class="key-editor">
-                          <a-select
-                            v-model="limitKey.key_type"
-                            placeholder="Key 类型"
-                            class="key-type-control"
-                            @change="value => value === 'full' && (limitKey.key = '')"
-                          >
-                            <a-option
-                              v-for="option in getKeyTypeOptions(item)"
-                              :key="option.value"
-                              :label="option.label"
-                              :value="option.value"
-                            />
-                          </a-select>
-                          <a-input v-if="limitKey.key_type === 'full'" readonly model-value=".*" class="key-control">
-                            <template #prepend>regexp:^</template>
-                          </a-input>
-                          <a-input
-                            v-else
-                            v-model="limitKey.key"
-                            :spellcheck="false"
-                            placeholder="请输入 Key"
-                            class="key-control"
-                          >
-                            <template v-if="limitKey.key_type !== 'exact'" #prepend>regexp:^</template>
-                            <template v-if="limitKey.key_type === 'prefix'" #append>.*</template>
-                          </a-input>
-                        </div>
-                      </td>
-                      <td>
-                        <a-select v-model="limitKey.period" placeholder="周期">
-                          <a-option
-                            v-for="option in thresholdOptions"
-                            :key="option.value"
-                            :label="option.label"
-                            :value="option.value"
-                          />
-                        </a-select>
-                      </td>
-                      <td>
-                        <a-input-number v-model="limitKey.value" :min="1" placeholder="阈值" class="full-control" />
-                      </td>
-                      <td><a-input-number v-model="limitKey.penalty_seconds" :min="0" class="full-control" /></td>
-                      <td><a-select v-model="limitKey.action"><a-option value="block">禁止访问</a-option><a-option value="challenge">人机验证</a-option></a-select></td>
-                      <td>
-                        <a-button type="text" status="danger" @click="removeLimitKey(item, keyIndex)">删除</a-button>
-                      </td>
-                    </tr>
-                    <tr>
-                      <td colspan="6" class="add-row">
-                        <a-button type="text" class="add-row-content" @click="addLimitKey(item)">
-                          <icon-plus :size="14" />
-                          <span>新增子规则</span>
-                        </a-button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </article>
-          </div>
+      <div class="row"><strong>防护模式</strong><a-radio-group v-model="mode" :disabled="followingGlobal || !enabled">
+        <a-radio value="block">拦截模式</a-radio><a-radio value="observe">观察模式</a-radio>
+      </a-radio-group></div>
+      <a-alert :type="!enabled ? 'warning' : mode === 'observe' ? 'info' : 'success'">
+        {{ followingGlobal ? '当前域名跟随全局配置' : !enabled ? 'CC 防护已关闭' : mode === 'observe' ? '观察模式：只记录日志并返回额度响应头，所有请求放行' : '拦截模式：触发规则后执行动作' }}
+      </a-alert>
+    </section>
+    <div :class="{ disabled: followingGlobal || !redisConfigured }">
+      <section class="panel">
+        <h3>基础防护 <small>按 IP 限流；只能编辑和开关</small></h3>
+        <a-table :columns="basicColumns" :data="ipItems" row-key="id" :pagination="false">
+          <template #description="{ record }">{{ ipText(record) }}</template>
+          <template #state="{ record }"><a-switch v-model="record.enabled" :disabled="!record.value" /></template>
+          <template #operation="{ record }"><a-button type="text" @click="openIp(record)">编辑</a-button></template>
+        </a-table>
+      </section>
+      <section class="panel">
+        <div class="row heading"><h3>高级防护 <small>按服务限流，最多 10 条主规则</small></h3>
+          <a-button type="primary" @click="openService()">创建防护规则</a-button>
+        </div>
+        <a-table :columns="serviceColumns" :data="serviceRows" row-key="rowId" :pagination="false">
+          <template #description="{ record }">{{ record.child ? childText(record.child) : serviceText(record.rule) }}</template>
+          <template #state="{ record }"><a-switch v-if="!record.child" v-model="record.rule.enabled" /></template>
+          <template #operation="{ record }">
+            <template v-if="record.child">
+              <a-button type="text" @click="openChild(record.rule, record.child)">编辑</a-button>
+              <a-button type="text" status="danger" @click="removeChild(record.rule, record.child)">删除</a-button>
+            </template>
+            <template v-else>
+              <a-button type="text" @click="openChild(record.rule)">添加子规则</a-button>
+              <a-button type="text" @click="openService(record.rule)">编辑</a-button>
+              <a-button type="text" status="danger" @click="serviceItems.splice(serviceItems.indexOf(record.rule), 1)">删除</a-button>
+            </template>
+          </template>
+        </a-table>
+      </section>
+    </div>
+    <div class="actions"><a-button type="primary" :loading="saving" :disabled="!redisConfigured" @click="save">保存配置</a-button></div>
+    <a-modal :visible="!!draft" :title="draftTitle" :footer="false" :mask-closable="false" width="620px" @cancel="draft = null">
+      <a-form v-if="draft" layout="vertical">
+        <a-form-item v-if="draft.target === 'ip'" label="客户端 IP 来源">
+          <a-select v-model="draft.ip_source"><a-option value="from-header-x-forwarded-for">X-Forwarded-For（默认）</a-option><a-option value="from-remote-addr">连接来源 IP</a-option></a-select>
         </a-form-item>
-      </div>
+        <template v-if="draft.target === 'service' || draft.target === 'new-service'">
+          <a-form-item label="限流类型"><a-select v-model="draft.selector" @change="draft.name = ''">
+            <a-option v-for="option in selectorOptions" :key="option.value" :value="option.value">{{ option.label }}</a-option>
+          </a-select></a-form-item>
+          <a-form-item v-if="!draft.selector.includes('consumer')" label="匹配名称">
+            <a-select v-if="draft.selector === 'limit_by_per_ip'" v-model="draft.name"><a-option value="from-header-x-forwarded-for">X-Forwarded-For</a-option><a-option value="from-remote-addr">连接来源 IP</a-option></a-select>
+            <a-input v-else v-model="draft.name" />
+          </a-form-item>
+        </template>
+        <a-form-item v-if="draft.target === 'child' || draft.target === 'new-child' || draft.target === 'new-service'" label="匹配值"><a-input v-model="draft.key" placeholder="支持精准值、regexp: 正则和 IP/CIDR" /></a-form-item>
+        <a-form-item v-if="draft.target !== 'service'" label="限流阈值"><div class="inline">
+          <a-select v-model="draft.period"><a-option v-for="option in periodOptions" :key="option.value" :value="option.value">{{ option.label }}</a-option></a-select>
+          <a-input-number v-model="draft.value" :min="1" />
+        </div></a-form-item>
+        <template v-if="draft.target === 'ip' || draft.target === 'service' || draft.target === 'new-service'">
+          <a-form-item label="惩罚时间（秒）"><a-input-number v-model="draft.penalty_seconds" :min="0" /></a-form-item>
+          <a-form-item label="执行动作"><a-select v-model="draft.action"><a-option value="block">禁止访问</a-option><a-option value="challenge">人机验证</a-option></a-select></a-form-item>
+        </template>
+        <div class="actions"><a-button @click="draft = null">取消</a-button><a-button type="primary" @click="confirmDraft">确定</a-button></div>
       </a-form>
-    </div>
-
-    <div class="page-actions">
-      <a-button type="primary" :loading="saving" :disabled="!redisConfigured" @click="submit">保存配置</a-button>
-    </div>
+    </a-modal>
   </section>
 </template>
 
 <script>
-import { IconPlus } from '@arco-design/web-vue/es/icon'
 import { clone, persistPluginConfig, pluginState } from '@/utils/plugin-config'
 
-const thresholdOptions = [
-  { label: '每秒', value: 'query_per_second' },
-  { label: '每分钟', value: 'query_per_minute' },
-  { label: '每小时', value: 'query_per_hour' },
-  { label: '每天', value: 'query_per_day' },
+const periods = [
+  { value: 'query_per_second', label: '每秒访问次数' }, { value: 'query_per_minute', label: '每分钟访问次数' },
+  { value: 'query_per_hour', label: '每小时访问次数' }, { value: 'query_per_day', label: '每天访问次数' },
+  { value: 'intercept_per_second', label: '每秒拦截次数' }, { value: 'intercept_per_minute', label: '每分钟拦截次数' },
+  { value: 'intercept_per_hour', label: '每小时拦截次数' }, { value: 'intercept_per_day', label: '每天拦截次数' },
+  { value: 'error_per_second', label: '每秒错误页次数' }, { value: 'error_per_minute', label: '每分钟错误页次数' },
+  { value: 'error_per_hour', label: '每小时错误页次数' }, { value: 'error_per_day', label: '每天错误页次数' },
 ]
-
-const ipSourceOptions = ['from-header-x-forwarded-for', 'from-remote-addr']
-
-const limitTypeOptions = [
-  { label: '按请求 Header', value: 'header', fixedType: 'limit_by_header', dynamicType: 'limit_by_per_header', dynamicDefault: false, dynamicLocked: false },
-  { label: '按请求 URL 参数名', value: 'param', fixedType: 'limit_by_param', dynamicType: 'limit_by_per_param', dynamicDefault: false, dynamicLocked: false },
-  { label: '按请求 Cookie', value: 'cookie', fixedType: 'limit_by_cookie', dynamicType: 'limit_by_per_cookie', dynamicDefault: false, dynamicLocked: false },
-  { label: '按请求 Consumer', value: 'consumer', fixedType: 'limit_by_consumer', dynamicType: 'limit_by_per_consumer', dynamicDefault: false, dynamicLocked: false },
-  { label: '按请求 IP', value: 'ip', fixedType: '', dynamicType: 'limit_by_per_ip', dynamicDefault: true, dynamicLocked: true },
+const selectors = [
+  ['limit_by_header', '请求 Header'], ['limit_by_param', 'URL 参数'], ['limit_by_cookie', 'Cookie'],
+  ['limit_by_consumer', 'Consumer'], ['limit_by_per_header', '动态 Header'],
+  ['limit_by_per_param', '动态 URL 参数'], ['limit_by_per_cookie', '动态 Cookie'],
+  ['limit_by_per_consumer', '动态 Consumer'], ['limit_by_per_ip', '源 IP'],
 ]
-
-function createId() {
-  return `${Date.now()}-${Math.random()}`
+const selectorOptions = selectors.map(([value, label]) => ({ value, label }))
+const basicColumns = [{ title: 'ID', dataIndex: 'id', width: 120 }, { title: '按 IP 限流规则', slotName: 'description' }, { title: '状态', slotName: 'state', width: 100 }, { title: '操作', slotName: 'operation', width: 100 }]
+const serviceColumns = [{ title: 'ID', dataIndex: 'id', width: 120 }, { title: '按服务限流规则', slotName: 'description' }, { title: '操作', slotName: 'operation', width: 230 }, { title: '状态', slotName: 'state', width: 100 }]
+const threshold = item => {
+  const found = periods.find(period => Number(item[period.value]) > 0)
+  return { period: found?.value || 'query_per_second', value: found ? Number(item[found.value]) : 0 }
 }
-
-function createLimitKey() {
-  return { id: createId(), key: '', key_type: 'prefix', period: 'query_per_second', value: 1, penalty_seconds: 0, action: 'block' }
-}
-
-function createRuleItem() {
-  return { id: createId(), enabled: true, limitType: 'header', dynamicValue: false, limitValue: '', limit_keys: [createLimitKey()] }
-}
-
-function createGlobalItem() {
-  return { id: createId(), enabled: true, kind: 'access', status_code: 429, period: 'query_per_second', value: 1, penalty_seconds: 0, action: 'block' }
-}
+const selector = item => selectors.find(([name]) => Object.prototype.hasOwnProperty.call(item, name))?.[0] || 'limit_by_header'
+const ruleId = items => String(Math.max(10000, ...items.map(item => Number(item.id) || 0)) + 1)
+const basic = (id, period, value, penalty_seconds) => ({ id, enabled: false, ip_source: 'from-header-x-forwarded-for', period, value, penalty_seconds, action: 'block' })
 
 export default {
-  components: { IconPlus },
   data() {
-    return {
-      saving: false,
-      form: {},
-      thresholdOptions,
-      ipSourceOptions,
-      limitTypeOptions,
-    }
+    const config = clone(pluginState.config)
+    const ipItems = [basic('10001', 'query_per_second', 10, 600), basic('10002', 'intercept_per_minute', 10, 1800), basic('10003', 'error_per_second', 0, 0)]
+    ;(config.rule_by_ip_items || []).forEach((item, index) => {
+      if (index < 3) ipItems[index] = { ...ipItems[index], ...threshold(item), ...item, id: item.id || ipItems[index].id,
+        ip_source: item.ip_source || 'from-header-x-forwarded-for' }
+    })
+    const serviceItems = (config.rule_by_service_items || []).map(item => {
+      const type = selector(item)
+      return { id: item.id || '', enabled: item.enabled !== false, selector: type, name: item[type] || '',
+        action: item.action || 'block',
+        penalty_seconds: Number(item.penalty_seconds ?? 0),
+        limit_keys: (item.limit_keys || []).map(key => ({ key: key.key, ...threshold(key) })) }
+    })
+    serviceItems.forEach(item => { if (!item.id) item.id = ruleId([...ipItems, ...serviceItems.filter(other => other.id)]) })
+    return { enabled: pluginState.enabled, followingGlobal: false, mode: config.protection_mode || 'block',
+      ipItems, serviceItems, draft: null, saving: false, basicColumns, serviceColumns, selectorOptions }
   },
   computed: {
-    limitScopeLabel() {
-      return pluginState.configScope === 'rule' ? '当前域名限流' : '全局限流'
-    },
-    redisConfigured() {
-      return pluginState.configScope === 'rule' ? pluginState.sharedRedisConfigured : Boolean(String(pluginState.config?.redis?.service_name || '').trim())
-    },
-  },
-  created() {
-    this.dataToForm(clone(pluginState.config))
+    isDomain() { return pluginState.configScope === 'rule' },
+    redisConfigured() { return this.isDomain ? pluginState.sharedRedisConfigured : Boolean(pluginState.config?.redis?.service_name) },
+    serviceRows() { return this.serviceItems.flatMap(rule => [{ rowId: rule.id, id: rule.id, rule }, ...rule.limit_keys.map((child, index) => ({ rowId: `${rule.id}-${index}`, id: '—', rule, child }))]) },
+    draftTitle() { return this.draft?.target === 'ip' ? '编辑基础防护' : this.draft?.target?.includes('child') ? '编辑子规则' : '服务防护规则' },
+    periodOptions() { return this.draft?.target === 'ip' ? periods : periods.slice(0, 4) },
   },
   methods: {
-    dataToForm(config = {}) {
-      const hasRuleItems = Array.isArray(config.rule_items) && config.rule_items.length > 0
-      this.form = {
-        rule_name: config.rule_name || this.generateRuleName(),
-        show_limit_quota_header: Boolean(config.show_limit_quota_header),
-        ip_header: config.global_rule?.ip_header || '',
-        global_items: (config.global_rule?.rule_items || []).map(item => ({ id: createId(), enabled: item.enabled !== false, kind: item.kind, status_code: item.status_code || 429, ...this.parseThreshold(item), penalty_seconds: item.penalty_seconds || 0, action: item.action || 'block' })),
-        rule_items: hasRuleItems
-          ? config.rule_items.map(item => this.parseRuleItem(item))
-          : [],
+    ipText(item) { return item.value ? `某 IP ${periods.find(p => p.value === item.period)?.label}达到 ${item.value}，${item.penalty_seconds} 秒内${item.action === 'challenge' ? '人机验证' : '禁止访问'}` : '未设置' },
+    serviceText(rule) { return `${selectorOptions.find(item => item.value === rule.selector)?.label} [${rule.name || 'Consumer'}]，触发后 ${rule.penalty_seconds} 秒内${rule.action === 'challenge' ? '人机验证' : '禁止访问'}` },
+    childText(child) { return `值为 ${child.key} 时，${periods.find(item => item.value === child.period)?.label}达到 ${child.value}` },
+    openIp(item) { this.draft = { ...item, target: 'ip' } },
+    openService(rule) { this.draft = rule ? { ...rule, target: 'service' } : { target: 'new-service', selector: 'limit_by_header', name: '', key: '', period: 'query_per_second', value: 1, penalty_seconds: 0, action: 'block' } },
+    openChild(rule, child) { this.draft = child ? { ...child, target: 'child', ruleId: rule.id, childIndex: rule.limit_keys.indexOf(child) } : { target: 'new-child', ruleId: rule.id, key: '', period: 'query_per_second', value: 1 } },
+    removeChild(rule, child) { if (rule.limit_keys.length <= 1) return this.$message.warning('至少保留一条子规则'); rule.limit_keys.splice(rule.limit_keys.indexOf(child), 1) },
+    confirmDraft() {
+      const d = this.draft
+      if (!d) return
+      if (['service', 'new-service'].includes(d.target) && !d.selector.includes('consumer') && !d.name.trim()) return this.$message.error('请填写匹配名称')
+      if (d.target !== 'service' && (!Number.isInteger(Number(d.value)) || Number(d.value) < 1)) return this.$message.error('请填写正整数阈值')
+      if (['child', 'new-child', 'new-service'].includes(d.target) && !d.key.trim()) return this.$message.error('请填写匹配值')
+      if (d.key?.startsWith('regexp:')) { try { new RegExp(d.key.slice(7)) } catch { return this.$message.error('正则表达式无效') } }
+      if (d.target === 'ip') Object.assign(this.ipItems.find(item => item.id === d.id), d)
+      if (d.target === 'service') {
+        if (this.serviceItems.some(item => item.id !== d.id && item.selector === d.selector && item.name === d.name)) return this.$message.error('相同类型和名称的规则已存在')
+        Object.assign(this.serviceItems.find(item => item.id === d.id), { selector: d.selector, name: d.name, action: d.action, penalty_seconds: Number(d.penalty_seconds) })
       }
-    },
-    buildConfig() {
-      const config = {
-        ...clone(pluginState.config),
-        rule_name: this.form.rule_name,
-        show_limit_quota_header: Boolean(this.form.show_limit_quota_header),
+      if (d.target === 'child' || d.target === 'new-child') {
+        const rule = this.serviceItems.find(item => item.id === d.ruleId)
+        const child = { key: d.key, period: d.period, value: Number(d.value) }
+        if (d.target === 'child') rule.limit_keys.splice(d.childIndex, 1, child)
+        else rule.limit_keys.push(child)
       }
-      delete config.global_rule
-      delete config.rule_items
-      if (this.form.global_items.length) config.global_rule = { ip_header: this.form.ip_header.trim(), rule_items: this.form.global_items.map(item => ({ enabled: item.enabled, kind: item.kind, ...(item.kind === 'status' ? { status_code: Number(item.status_code) } : {}), ...this.buildThreshold(item.period, item.value), penalty_seconds: Number(item.penalty_seconds || 0), action: item.action })) }
-      if (this.form.rule_items.length) config.rule_items = this.form.rule_items.map(item => this.buildRuleItem(item))
-      return config
+      if (d.target === 'new-service') {
+        const existing = this.serviceItems.find(item => item.selector === d.selector && item.name === d.name)
+        const child = { key: d.key, period: d.period, value: Number(d.value) }
+        if (existing) existing.limit_keys.push(child)
+        else {
+          if (this.serviceItems.length >= 10) return this.$message.error('最多创建 10 条主规则')
+          this.serviceItems.push({ id: ruleId([...this.ipItems, ...this.serviceItems, ...(pluginState.config.list_items || [])]), enabled: true,
+            selector: d.selector, name: d.name, action: d.action, penalty_seconds: Number(d.penalty_seconds), limit_keys: [child] })
+        }
+      }
+      this.draft = null
     },
-    async submit() {
-      if (!this.validate()) return
+    async save() {
+      if (!this.redisConfigured) return
+      const config = clone(pluginState.config)
+      delete config.global_rule; delete config.rule_items; delete config.show_limit_quota_header
+      if (this.followingGlobal) {
+        delete config.rule_by_ip_items; delete config.rule_by_service_items; delete config.list_items; delete config.protection_mode
+      } else {
+        config.protection_mode = this.mode
+        config.rule_by_ip_items = this.ipItems.filter(item => item.value > 0).map(item => ({
+          id: item.id, enabled: item.enabled, ip_source: item.ip_source, [item.period]: Number(item.value),
+          penalty_seconds: Number(item.penalty_seconds), action: item.action }))
+        config.rule_by_service_items = this.serviceItems.map(rule => ({
+          id: rule.id, enabled: rule.enabled, [rule.selector]: rule.name, action: rule.action,
+          penalty_seconds: Number(rule.penalty_seconds),
+          limit_keys: rule.limit_keys.map(key => ({ key: key.key, [key.period]: Number(key.value) })) }))
+      }
+      if (!this.followingGlobal && this.mode !== 'observe' &&
+        (this.ipItems.some(item => item.enabled && item.action === 'challenge') || this.serviceItems.some(item => item.enabled && item.action === 'challenge')) &&
+        !(this.isDomain ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.secret)) return this.$message.error('请先配置人机验证')
       this.saving = true
+      const oldEnabled = pluginState.enabled
       try {
-        await persistPluginConfig(this.buildConfig())
+        pluginState.enabled = this.enabled && !this.followingGlobal
+        await persistPluginConfig(config)
         this.$message.success('配置已保存')
-      } catch (error) {
-        this.$message.error(error?.message || '配置保存失败')
-      } finally {
-        this.saving = false
-      }
-    },
-    isConsumerType(type) {
-      return type === 'limit_by_consumer' || type === 'limit_by_per_consumer'
-    },
-    isIpType(type) {
-      return type === 'limit_by_per_ip'
-    },
-    isDynamicValueLocked(item = {}) {
-      return this.getLimitTypeOption(item.limitType).dynamicLocked
-    },
-    getKeyTypeOptions(item = {}) {
-      if (!item.dynamicValue) return [{ label: '精准匹配', value: 'exact' }]
-      return [
-        { label: '前缀匹配', value: 'prefix' },
-        { label: '正则匹配', value: 'regex' },
-        { label: '全量匹配', value: 'full' },
-        { label: '精准匹配', value: 'exact' },
-      ]
-    },
-    limitValuePlaceholder(type) {
-      if (type === 'limit_by_per_ip') return '请选择 IP 来源'
-      if (this.isConsumerType(type)) return 'Consumer 类型无需填写'
-      return '例如：Header 名、URL 参数名或 Cookie 名'
-    },
-    parseRuleItem(item = {}) {
-      const option = limitTypeOptions.find(current =>
-        (current.fixedType && Object.prototype.hasOwnProperty.call(item, current.fixedType)) ||
-        (current.dynamicType && Object.prototype.hasOwnProperty.call(item, current.dynamicType))
-      ) || limitTypeOptions[0]
-      const actualType = option.fixedType && Object.prototype.hasOwnProperty.call(item, option.fixedType)
-        ? option.fixedType
-        : option.dynamicType
-      return this.normalizeRuleItem({
-        id: createId(),
-        enabled: item.enabled !== false,
-        limitType: option.value,
-        dynamicValue: actualType === option.dynamicType,
-        limitValue: item[actualType] ?? '',
-        limit_keys: (item.limit_keys || []).map(keyItem => ({
-          id: createId(),
-          ...this.parseLimitKey(keyItem.key || ''),
-          ...this.parseThreshold(keyItem),
-          penalty_seconds: keyItem.penalty_seconds || 0,
-          action: keyItem.action || 'block',
-        })),
-      })
-    },
-    parseLimitKey(rawKey = '') {
-      const text = String(rawKey || '')
-      if (text === '*' || text === 'regexp:^.*') return { key: '', key_type: 'full' }
-      const prefixMatch = text.match(/^regexp:\^(.*)\.\*$/)
-      if (prefixMatch) return { key: prefixMatch[1].replace(/\\([.*+?^${}()|[\]\\])/g, '$1'), key_type: 'prefix' }
-      const regexMatch = text.match(/^regexp:\^(.*)$/)
-      if (regexMatch) return { key: regexMatch[1], key_type: 'regex' }
-      return { key: text, key_type: 'exact' }
-    },
-    getLimitTypeOption(type) {
-      return limitTypeOptions.find(item => item.value === type) || limitTypeOptions[0]
-    },
-    getActualLimitType(item = {}) {
-      const option = this.getLimitTypeOption(item.limitType)
-      if (option.dynamicLocked) return option.dynamicType
-      return item.dynamicValue ? option.dynamicType : option.fixedType
-    },
-    validate() {
-      if (!this.redisConfigured) {
-        this.$message.warning('请联系管理员在全局配置中配置 Redis 后，再进行规则配置')
-        return false
-      }
-      if (!this.form.global_items.length && !this.form.rule_items.length && !pluginState.config.list_items?.length) {
-        this.$message.error('请至少添加一条限流或黑白名单规则')
-        return false
-      }
-      if ((this.form.global_items.some(item => item.enabled && item.action === 'challenge') ||
-        this.form.rule_items.some(item => item.enabled && item.limit_keys.some(key => key.action === 'challenge'))) &&
-        !(pluginState.configScope === 'rule' ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.secret)) {
-        this.$message.error('请先配置人机验证')
-        return false
-      }
-      if (this.form.ip_header && !/^[A-Za-z0-9-]+$/.test(this.form.ip_header)) {
-        this.$message.error('IP 指定头部名称无效')
-        return false
-      }
-      for (const item of this.form.global_items) {
-        if (!item.period || !Number(item.value) || (item.kind === 'status' && (!Number.isInteger(item.status_code) || item.status_code < 100 || item.status_code > 599))) {
-          this.$message.error(`请补全${this.limitScopeLabel}阈值和状态码`)
-          return false
-        }
-      }
-      for (let i = 0; i < this.form.rule_items.length; i += 1) {
-        const item = this.form.rule_items[i]
-        const actualType = this.getActualLimitType(item)
-        if (!this.isConsumerType(actualType) && !item.limitValue) {
-          this.$message.error(`设置块 ${i + 1} 缺少匹配名称`)
-          return false
-        }
-        if (!item.limit_keys?.length) {
-          this.$message.error(`设置块 ${i + 1} 缺少子规则`)
-          return false
-        }
-        for (let j = 0; j < item.limit_keys.length; j += 1) {
-          const keyItem = item.limit_keys[j]
-          if (keyItem.key_type !== 'full' && !keyItem.key) {
-            this.$message.error(`设置块 ${i + 1} 的第 ${j + 1} 条子规则缺少 Key`)
-            return false
-          }
-          if (!keyItem.period || !Number(keyItem.value)) {
-            this.$message.error(`设置块 ${i + 1} 的第 ${j + 1} 条子规则阈值不完整`)
-            return false
-          }
-        }
-      }
-      return true
-    },
-    parseThreshold(obj = {}) {
-      const found = thresholdOptions.find(item => Number(obj?.[item.value]) > 0)
-      return { period: found?.value || 'query_per_second', value: found ? Number(obj[found.value]) : 1 }
-    },
-    buildThreshold(period, value) {
-      return { [period]: Number(value) }
-    },
-    buildLimitKey(item = {}) {
-      const key = String(item.key || '')
-      if (item.key_type === 'full') return 'regexp:^.*'
-      if (item.key_type === 'prefix') return `regexp:^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*`
-      if (item.key_type === 'regex') return `regexp:^${key}`
-      return key
-    },
-    buildRuleItem(item) {
-      const actualType = this.getActualLimitType(item)
-      return {
-        enabled: item.enabled,
-        [actualType]: this.isConsumerType(actualType) ? '' : item.limitValue,
-        limit_keys: item.limit_keys.map(keyItem => ({
-          key: this.buildLimitKey(keyItem),
-          ...this.buildThreshold(keyItem.period, keyItem.value),
-          penalty_seconds: Number(keyItem.penalty_seconds || 0),
-          action: keyItem.action || 'block',
-        })),
-      }
-    },
-    generateRuleName() {
-      return `rate-limit-rule-${this.createName(10)}`
-    },
-    addRuleItem() {
-      this.form.rule_items.push(this.normalizeRuleItem(createRuleItem()))
-    },
-    addGlobalItem() {
-      this.form.global_items.push(createGlobalItem())
-    },
-    removeRuleItem(index) {
-      this.form.rule_items.splice(index, 1)
-    },
-    addLimitKey(item) {
-      item.limit_keys.push(createLimitKey())
-      this.normalizeRuleItem(item)
-    },
-    removeLimitKey(item, index) {
-      if (item.limit_keys.length === 1) {
-        this.$message.warning('至少保留一条子规则')
-        return
-      }
-      item.limit_keys.splice(index, 1)
-    },
-    normalizeRuleItem(item = {}) {
-      const option = this.getLimitTypeOption(item.limitType)
-      if (option.dynamicLocked) item.dynamicValue = true
-      else if (typeof item.dynamicValue !== 'boolean') item.dynamicValue = Boolean(option.dynamicDefault)
-      const actualType = this.getActualLimitType(item)
-      if (this.isIpType(actualType) && !ipSourceOptions.includes(item.limitValue)) item.limitValue = ipSourceOptions[0]
-      if (this.isConsumerType(actualType)) item.limitValue = ''
-      if (!item.limit_keys?.length) item.limit_keys = [createLimitKey()]
-      if (!item.dynamicValue) item.limit_keys = item.limit_keys.map(keyItem => ({ ...keyItem, key_type: 'exact' }))
-      return item
-    },
-    handleLimitTypeChange(item) {
-      this.normalizeRuleItem(item)
-    },
-    handleDynamicValueChange(item) {
-      this.normalizeRuleItem(item)
-    },
-    createName(length) {
-      const chars = 'abcdefghijklmnopqrstuvwxyz'
-      let value = ''
-      for (let i = 0; i < length; i += 1) value += chars[parseInt(Math.random() * chars.length, 10)]
-      return value
+      } catch (error) { pluginState.enabled = oldEnabled; this.$message.error(error?.message || '保存失败') }
+      finally { this.saving = false }
     },
   },
 }
 </script>
 
 <style scoped>
-.rate-page {
-  width: 100%;
-}
-
-.redis-alert {
-  margin-bottom: 16px;
-}
-
-.config-disabled {
-  opacity: 0.55;
-  pointer-events: none;
-  user-select: none;
-}
-
-.rate-form,
-.strategy-list {
-  width: 100%;
-}
-
-.medium-control {
-  width: 320px;
-}
-
-.mode-box {
-  margin-top: 8px;
-}
-
-.inline-controls,
-.limit-type-row,
-.key-editor,
-.add-row-content {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.threshold-control {
-  width: 220px;
-}
-
-.create-button {
-  margin-bottom: 4px;
-}
-
-.strategy-card {
-  width: 100%;
-  margin-top: 16px;
-  padding: 16px;
-  background: #f7f8fa;
-  border: 1px solid #e5e6eb;
-  border-radius: 4px;
-}
-
-.card-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.strategy-title {
-  font-weight: 600;
-}
-
-.table-scroll {
-  width: 100%;
-  overflow-x: auto;
-}
-
-.config-table {
-  width: 100%;
-  min-width: 1100px;
-  border-collapse: collapse;
-  background: #fff;
-}
-
-.config-table th,
-.config-table td {
-  padding: 12px;
-  text-align: left;
-  border: 1px solid #e5e6eb;
-}
-
-.config-table th {
-  color: #4e5969;
-  font-weight: 500;
-  background: #f2f3f5;
-}
-
-.key-column {
-  width: 42%;
-}
-
-.number-column {
-  min-width: 120px;
-}
-
-.operation-column {
-  width: 90px;
-}
-
-.key-type-control {
-  width: 120px;
-  flex: 0 0 120px;
-}
-
-.key-control {
-  min-width: 280px;
-}
-
-.full-control {
-  width: 100%;
-}
-
-.add-row {
-  color: #86909c;
-}
-
-.add-row-content {
-  justify-content: center;
-  width: 100%;
-}
-
-.add-row:hover {
-  color: rgb(var(--primary-6));
-  background: var(--color-primary-light-1);
-}
-
-.danger-text {
-  color: rgb(var(--danger-6));
-}
-
-.page-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
-@media (max-width: 760px) {
-  .medium-control,
-  .threshold-control {
-    width: 100%;
-  }
-
-  .inline-controls,
-  .limit-type-row {
-    align-items: flex-start;
-    flex-direction: column;
-    width: 100%;
-  }
-}
+.page{width:100%}.panel{border:1px solid #e5e6eb;border-radius:6px;padding:18px;margin-bottom:18px}
+h3{margin:0 0 16px;font-size:16px}h3 small{font-weight:400;color:#86909c;margin-left:8px}
+.row,.actions,.inline{display:flex;align-items:center;gap:16px}.row{margin-bottom:16px}.row strong{min-width:90px}
+.heading{justify-content:space-between}.heading h3{margin:0}.actions{justify-content:flex-end;margin-top:16px}
+.inline>*{flex:1}.disabled{pointer-events:none;opacity:.55}
 </style>

@@ -33,9 +33,11 @@ function createRuleName(length = 10) {
 
 function normalizePluginConfig(value) {
   const config = clone(value)
+  delete config.global_rule
+  delete config.rule_items
+  delete config.show_limit_quota_header
   const normalized = {
     rule_name: config.rule_name || createRuleName(),
-    show_limit_quota_header: Boolean(config.show_limit_quota_header),
     ...config,
   }
   return normalized
@@ -61,17 +63,21 @@ export async function persistPluginConfig(config) {
   if (typeof savePluginConfig !== 'function') {
     throw new Error('当前运行环境未提供 savePluginConfig')
   }
-  const hasRules = Boolean(config.global_rule?.rule_items?.length || config.rule_items?.length || config.list_items?.length)
-  const enabled = pluginState.configScope === 'rule' ? hasRules : pluginState.enabled
+  const hasRules = Boolean(config.rule_by_ip_items?.length || config.rule_by_service_items?.length || config.list_items?.length)
+  const enabled = pluginState.configScope === 'rule' ? hasRules && pluginState.enabled : pluginState.enabled
   const saved = clone(config)
   delete saved.global_threshold
   delete saved.block_items
   delete saved.rejected_code
   delete saved.rejected_msg
+  delete saved.global_rule
+  delete saved.rule_items
+  delete saved.show_limit_quota_header
   if (pluginState.configScope === 'rule') {
     delete saved.redis
     delete saved.challenge
     delete saved.failure_mode
+    delete saved.error_status_codes
   }
   await Promise.resolve(savePluginConfig(saved, enabled))
   pluginState.enabled = enabled

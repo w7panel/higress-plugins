@@ -29,6 +29,10 @@
           </a-form-item>
         </div>
         <a-form-item label="Redis 故障时"><a-select v-model="form.failure_mode"><a-option value="fail_open">放行请求</a-option><a-option value="fail_closed">拒绝请求</a-option></a-select></a-form-item>
+        <a-form-item label="错误页状态码">
+          <a-input v-model="form.error_status_codes" placeholder="403,404" />
+          <template #extra>多个状态码用英文逗号分隔；用于按错误页次数限流。</template>
+        </a-form-item>
       </a-form>
     </div>
 
@@ -49,6 +53,7 @@ export default {
       pluginState,
       form: {
         failure_mode: config.failure_mode || 'fail_open',
+        error_status_codes: (config.error_status_codes || [403, 404]).join(','),
         redis: {
           service_name: config?.redis?.service_name || '',
           service_port: Number(config?.redis?.service_port || 6379),
@@ -66,12 +71,18 @@ export default {
         this.$message.error('请输入 Redis 服务地址或 IP')
         return false
       }
+      const codes = this.form.error_status_codes.split(',').map(value => Number(value.trim()))
+      if (!codes.length || codes.some(code => !Number.isInteger(code) || code < 100 || code > 599)) {
+        this.$message.error('请输入 100–599 的状态码，以英文逗号分隔')
+        return false
+      }
       return true
     },
     buildConfig() {
       const config = {
         ...clone(pluginState.config),
         failure_mode: this.form.failure_mode,
+        error_status_codes: [...new Set(this.form.error_status_codes.split(',').map(value => Number(value.trim())))],
         redis: {
           service_name: this.form.redis.service_name,
           service_port: Number(this.form.redis.service_port || 6379),
