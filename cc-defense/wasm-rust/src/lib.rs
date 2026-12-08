@@ -98,7 +98,7 @@ impl Stream {
     fn log_ip(&self, cfg: &Config) -> String {
         self.rule_ip(&cfg.ip_source)
     }
-    fn value_for(&self, kind: &str, name: &str) -> Option<String> {
+    fn value_for(&self, cfg: &Config, kind: &str, name: &str) -> Option<String> {
         match kind {
             "header" | "per_header" | "consumer" | "per_consumer" => self.get_http_request_header(name).ok().flatten(),
             "param" | "per_param" => {
@@ -109,11 +109,7 @@ impl Stream {
             "cookie" | "per_cookie" => self.get_http_request_header("cookie").ok().flatten()?.split(';')
                 .filter_map(|item| item.trim().split_once('='))
                 .find(|(key, _)| *key == name).map(|(_, value)| value.to_owned()),
-            "per_ip" => {
-                if let Some(header) = name.strip_prefix("from-header-") {
-                    self.get_http_request_header(header).ok().flatten().and_then(|v| v.split(',').next().map(str::trim).map(str::to_owned))
-                } else { Some(self.source_ip()) }
-            },
+            "per_ip" => Some(self.rule_ip(&cfg.ip_source)),
             _ => None,
         }
     }
@@ -122,7 +118,8 @@ impl Stream {
         for rule in &cfg.rule_by_service_items {
             if !rule.enabled { continue; }
             let Some((kind, name)) = rule.selector() else { continue };
-            let Some(value) = self.value_for(kind, name) else { continue };
+            let name = if kind == "per_ip" { cfg.ip_source.as_str() } else { name };
+            let Some(value) = self.value_for(cfg, kind, name) else { continue };
             let Some(item) = rule.match_value(&value) else { continue };
             let Some((count, window)) = item.threshold.quota() else { continue };
             found.push(Match { key: format!("service:{}:{kind}:{name}:{window}:{}", rule.id, hex::encode(Sha256::digest(value.as_bytes()))),
@@ -181,7 +178,7 @@ impl HttpContext for Stream {
             }
             return self.verify_request(cfg);
         }
-        match list_action(cfg, |kind, name| self.value_for(kind, name)) {
+        match list_action(cfg, |kind, name| self.value_for(cfg, kind, name)) {
             Some((ListAction::Allow, _)) => { self.whitelisted = true; return Action::Continue; },
             Some((action @ (ListAction::Block | ListAction::Challenge), rule_id)) => {
                 let challenged = action == ListAction::Challenge;

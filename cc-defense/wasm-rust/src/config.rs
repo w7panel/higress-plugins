@@ -258,12 +258,6 @@ fn validate_rule(rule: &Rule) -> Result<(), String> {
     if selectors.into_iter().filter(|v| *v).count() != 1 || rule.limit_keys.is_empty() || rule.limit_keys.len() > 100 {
         return Err("rule needs one selector and 1–100 values".into());
     }
-    if rule.limit_by_per_ip.as_deref().is_some_and(|v| v != "from-remote-addr" && !v.starts_with("from-header-")) {
-        return Err("invalid IP source".into());
-    }
-    if rule.limit_by_per_ip.as_deref().and_then(|v| v.strip_prefix("from-header-")).is_some_and(|v| !valid_header(v)) {
-        return Err("invalid IP header".into());
-    }
     for item in &rule.limit_keys {
         if item.key.is_empty() { return Err("rule value is empty".into()); }
         if rule.limit_by_per_ip.is_some() && !ip_valid(&item.key) { return Err("invalid CIDR value".into()); }
@@ -272,10 +266,6 @@ fn validate_rule(rule: &Rule) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-fn valid_header(value: &str) -> bool {
-    !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 impl Rule {
@@ -335,8 +325,10 @@ mod tests {
     use super::*;
     #[test]
     fn parses_global_and_dynamic_together() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis.default.svc"},"rule_by_ip_items":[{"id":"10001","query_per_second":2,"penalty_seconds":60}],"rule_by_service_items":[{"id":"10002","limit_by_per_ip":"from-remote-addr","limit_keys":[{"key":"192.0.2.0/24","query_per_minute":4}]}]}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis.default.svc"},"ip_source":"from-remote-addr","rule_by_ip_items":[{"id":"10001","query_per_second":2,"penalty_seconds":60}],"rule_by_service_items":[{"id":"10002","limit_by_per_ip":"","limit_keys":[{"key":"192.0.2.0/24","query_per_minute":4}]}]}"#;
         let cfg = parse(raw).unwrap();
+        assert_eq!(cfg.ip_source, "from-remote-addr");
+        assert_eq!(cfg.rule_by_service_items[0].selector(), Some(("per_ip", "")));
         assert_eq!(cfg.rule_by_ip_items[0].threshold.quota(), Some((2,1)));
         assert!(cfg.rule_by_service_items[0].match_value("192.0.2.1").is_some());
         assert!(cfg.rule_by_service_items[0].match_value("198.51.100.1").is_none());

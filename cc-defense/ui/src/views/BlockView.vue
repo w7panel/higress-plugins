@@ -2,7 +2,7 @@
   <section class="page">
     <div class="row heading"><h3>黑白名单</h3><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增规则</a-button></div>
     <a-table :columns="columns" :data="items" row-key="id" :pagination="false">
-      <template #condition="{ record }">{{ typeNames[record.type] }} {{ record.name }} = {{ record.value }}</template>
+      <template #condition="{ record }">{{ typeNames[record.type] }} {{ record.type === 'limit_by_per_ip' ? clientIpSource : record.name }} = {{ record.value }}</template>
       <template #action="{ record }">{{ actionNames[record.action] }}</template>
       <template #operation="{ record }">
         <a-link @click="edit(record)">编辑</a-link>
@@ -61,7 +61,7 @@ export default {
       actionNames: { allow: '放行', block: '禁止访问', challenge: '人机验证' },
       items: (pluginState.config.list_items || []).map((item, index) => {
         const type = Object.keys(item).find(key => key.startsWith('limit_by_')) || 'limit_by_header'
-        return { id: item.id || String(10001 + index), type, name: type === 'limit_by_per_ip' ? clientIpSource() : item[type], value: item.limit_keys?.[0]?.key || '', action: item.action || 'block' }
+        return { id: item.id || String(10001 + index), type, name: type === 'limit_by_per_ip' ? '' : item[type], value: item.limit_keys?.[0]?.key || '', action: item.action || 'block' }
       }),
     }
   },
@@ -70,12 +70,12 @@ export default {
     add() { this.draft = { ...fresh(nextId([...(pluginState.config.rule_by_ip_items || []), ...(pluginState.config.rule_by_service_items || []), ...this.items])), editing: false } },
     edit(item) { this.draft = { ...item, editing: true } },
     confirmDraft() {
-      if (this.draft.type === 'limit_by_per_ip') this.draft.name = this.clientIpSource
-      if ((!this.draft.name && this.draft.type !== 'limit_by_consumer') || !this.draft.value) {
+      if (this.draft.type === 'limit_by_per_ip') this.draft.name = ''
+      if ((!this.draft.name && !['limit_by_consumer', 'limit_by_per_ip'].includes(this.draft.type)) || !this.draft.value) {
         this.$message.error('请补全匹配条件'); return
       }
       const item = { ...this.draft }
-      if (item.type === 'limit_by_per_ip') item.name = this.clientIpSource
+      if (item.type === 'limit_by_per_ip') item.name = ''
       delete item.editing
       const index = this.items.findIndex(current => current.id === item.id)
       if (index < 0) this.items.push(item)
@@ -98,12 +98,12 @@ export default {
         throw new Error('请先配置人机验证')
       }
       for (const [index, item] of this.items.entries()) {
-        if ((!item.name && item.type !== 'limit_by_consumer') || !item.value) {
+        if ((!item.name && !['limit_by_consumer', 'limit_by_per_ip'].includes(item.type)) || !item.value) {
           throw new Error(`请补全规则 ${index + 1}`)
         }
       }
       const config = clone(pluginState.config)
-      config.list_items = this.items.map(item => ({ id: item.id, [item.type]: item.type === 'limit_by_consumer' ? '' : item.type === 'limit_by_per_ip' ? this.clientIpSource : item.name, limit_keys: [{ key: item.value }], action: item.action }))
+      config.list_items = this.items.map(item => ({ id: item.id, [item.type]: item.type === 'limit_by_consumer' || item.type === 'limit_by_per_ip' ? '' : item.name, limit_keys: [{ key: item.value }], action: item.action }))
       await persistPluginConfig(config, ['list_items'])
     },
   },

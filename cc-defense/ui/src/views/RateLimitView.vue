@@ -126,7 +126,7 @@ export default {
     })
     const serviceItems = (config.rule_by_service_items || []).map(item => {
       const type = selector(item)
-      return { id: item.id || '', enabled: item.enabled !== false, selector: type, name: type === 'limit_by_per_ip' ? clientIpSource() : item[type] || '',
+      return { id: item.id || '', enabled: item.enabled !== false, selector: type, name: type === 'limit_by_per_ip' ? '' : item[type] || '',
         action: item.action || 'block',
         penalty_seconds: Number(item.penalty_seconds ?? 0),
         limit_keys: (item.limit_keys || []).map(key => { const match = readMatch(type, key.key); return { key: key.key, matchMode: match.mode, matchValue: match.value, all: match.all, ...threshold(key) } }) }
@@ -145,7 +145,7 @@ export default {
   },
   methods: {
     ipText(item) { return item.value ? `某 IP ${periods.find(p => p.value === item.period)?.label}达到 ${item.value}，${item.penalty_seconds} 秒内${item.action === 'challenge' ? '人机验证' : '禁止访问'}` : '未设置' },
-    serviceText(rule) { return `${selectorOptions.find(item => item.value === rule.selector)?.label || rule.selector} [${rule.name || 'Consumer'}]，触发后 ${rule.penalty_seconds} 秒内${rule.action === 'challenge' ? '人机验证' : '禁止访问'}` },
+    serviceText(rule) { return `${selectorOptions.find(item => item.value === rule.selector)?.label || rule.selector} [${rule.selector === 'limit_by_per_ip' ? this.clientIpSource : rule.name || 'Consumer'}]，触发后 ${rule.penalty_seconds} 秒内${rule.action === 'challenge' ? '人机验证' : '禁止访问'}` },
     childText(child) { return `${child.all ? '全量匹配' : `值为 ${child.matchValue}`} 时，${periods.find(item => item.value === child.period)?.label}达到 ${child.value}` },
     openIp(item) { this.draft = withPeriod({ ...item, penalty_seconds: item.value ? item.penalty_seconds : 300, target: 'ip' }) },
     openService(rule) { this.draft = rule ? { ...rule, matchType: rule.selector.includes('consumer') ? 'consumer' : readMatch(rule.selector, rule.limit_keys[0]?.key || '').type, target: 'service' } : withPeriod({ target: 'new-service', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', period: 'query_per_second', value: 1, penalty_seconds: 300, action: 'block' }) },
@@ -155,8 +155,8 @@ export default {
       const d = this.draft
       if (!d) return
       if (d.target !== 'service') d.period = `${d.kind}_per_${d.window}`
-      if (d.matchType === 'ip') d.name = this.clientIpSource
-      if (['service', 'new-service'].includes(d.target) && d.matchType !== 'consumer' && !d.name.trim()) return this.$message.error('请填写匹配名称')
+      if (d.matchType === 'ip') d.name = ''
+      if (['service', 'new-service'].includes(d.target) && !['consumer', 'ip'].includes(d.matchType) && !d.name.trim()) return this.$message.error('请填写匹配名称')
       if (d.target !== 'service' && (!Number.isInteger(Number(d.value)) || Number(d.value) < 1)) return this.$message.error('请填写正整数阈值')
       if (['child', 'new-child', 'new-service'].includes(d.target)) {
         try {
