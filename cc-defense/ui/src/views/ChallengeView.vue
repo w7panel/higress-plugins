@@ -29,7 +29,7 @@ export default {
         const bytes = new Uint8Array(32)
         if (!config.challenge?.secret) crypto.getRandomValues(bytes)
         config.challenge = { level: this.level, ttl_seconds: this.ttlSeconds, secret: config.challenge?.secret || Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('') }
-        await persistPluginConfig(config)
+        await persistPluginConfig(config, ['challenge'])
         this.$message.success('验证配置已保存')
       } catch (error) { this.$message.error(error?.message || '保存失败') }
       finally { this.saving = false }

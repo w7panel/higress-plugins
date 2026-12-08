@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { buildMatch, readMatch } from '../src/utils/service-match.mjs'
+
+test('exact, prefix, regex and all-value rules use the correct selectors', () => {
+  assert.deepEqual(buildMatch('header', 'exact', 'alice', false), { selector: 'limit_by_header', key: 'alice' })
+  assert.deepEqual(readMatch('limit_by_header', '*'), { type: 'header', mode: 'exact', value: '*', all: false })
+  const prefix = buildMatch('cookie', 'prefix', 'a.b', false)
+  assert.deepEqual(prefix, { selector: 'limit_by_per_cookie', key: 'regexp:^a\\.b' })
+  assert.deepEqual(readMatch(prefix.selector, prefix.key), { type: 'cookie', mode: 'prefix', value: 'a.b', all: false })
+  assert.deepEqual(buildMatch('param', 'regex', '^a.+$', false), { selector: 'limit_by_per_param', key: 'regexp:^a.+$' })
+  assert.deepEqual(buildMatch('header', 'exact', '', true), { selector: 'limit_by_per_header', key: '*' })
+  assert.deepEqual(buildMatch('ip', 'range', '', true), { selector: 'limit_by_per_ip', key: '0.0.0.0/0' })
+})
+
+test('IP and CIDR modes reject the wrong value shape', () => {
+  assert.equal(buildMatch('ip', 'exact', '192.0.2.1', false).key, '192.0.2.1')
+  assert.equal(buildMatch('ip', 'range', '192.0.2.0/24', false).key, '192.0.2.0/24')
+  assert.throws(() => buildMatch('ip', 'exact', '192.0.2.0/24', false), /IP/)
+  assert.throws(() => buildMatch('ip', 'range', '192.0.2.0/33', false), /CIDR/)
+  assert.throws(() => buildMatch('ip', 'range', '999.0.2.0/24', false), /CIDR/)
+})

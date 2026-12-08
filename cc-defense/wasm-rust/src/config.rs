@@ -11,6 +11,7 @@ pub struct Config {
     #[serde(default)] pub list_items: Vec<ListRule>,
     #[serde(default)] pub protection_mode: ProtectionMode,
     #[serde(default = "default_error_status_codes")] pub error_status_codes: Vec<u32>,
+    #[serde(default = "default_ip_source")] pub ip_source: String,
     #[serde(default)] pub failure_mode: FailureMode,
     #[serde(default)] pub challenge: Challenge,
 }
@@ -75,7 +76,6 @@ pub enum Action { #[default] Block, Challenge }
 pub struct IpRule {
     pub id: String,
     #[serde(default = "default_enabled")] pub enabled: bool,
-    #[serde(default = "default_ip_source")] pub ip_source: String,
     #[serde(flatten)] pub threshold: Threshold,
 }
 
@@ -162,7 +162,7 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
         return Ok(Policies { default: if has_default_rules { Some(parse_value(value)?) } else { None }, routes: HashMap::new() });
     };
     if object.get("redis").is_none() { return Err("global redis is required for route rules".into()); }
-    let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes"]
+    let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes", "ip_source"]
         .into_iter().filter_map(|key| object.get(key).cloned().map(|value| (key, value))).collect();
     let default = if has_default_rules { Some(parse_value(value)?) } else { None };
     let mut routes = HashMap::new();
@@ -170,6 +170,8 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
         let item = rule.as_object_mut().ok_or("route configuration must be an object")?;
         reject_old_fields(item)?;
         let names = item.remove("_match_route_").ok_or("_match_route_ must be an array")?;
+        item.remove("ip_source");
+        item.remove("error_status_codes");
         for (key, value) in &shared { item.insert((*key).to_owned(), value.clone()); }
         let config = parse_value(rule)?;
         for name in names.as_array().ok_or("_match_route_ must be an array")? {
@@ -200,13 +202,13 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
     if cfg.error_status_codes.is_empty() || cfg.error_status_codes.iter().any(|v| !(100..=599).contains(v)) {
         return Err("error_status_codes must contain HTTP status codes".into());
     }
+    if cfg.ip_source != "from-remote-addr" && cfg.ip_source != "from-header-x-forwarded-for" {
+        return Err("invalid IP source".into());
+    }
     let mut ids = std::collections::HashSet::new();
     for item in &cfg.rule_by_ip_items {
         validate_threshold(&item.threshold)?;
         if item.id.trim().is_empty() || !ids.insert(&item.id) { return Err("duplicate or empty rule ID".into()); }
-        if item.ip_source != "from-remote-addr" && item.ip_source != "from-header-x-forwarded-for" {
-            return Err("invalid IP source".into());
-        }
     }
     if cfg.rule_by_service_items.len() > 10 { return Err("at most 10 service rules".into()); }
     for rule in &cfg.rule_by_service_items {
@@ -382,20 +384,23 @@ mod tests {
     }
     #[test]
     fn route_uses_global_shared_settings() {
-        let raw = br#"{"redis":{"service_name":"global-redis"},"challenge":{"level":"click","secret":"abcdefghijklmnopqrstuvwxyz012345"},"failure_mode":"fail_closed","_rules_":[{"_match_route_":["default/cc-test"],"rule_name":"route","challenge":{"level":"basic","secret":"old-secret"},"failure_mode":"fail_open","rule_by_ip_items":[{"id":"10001","query_per_second":1,"action":"challenge"}]}]}"#;
+        let raw = br#"{"redis":{"service_name":"global-redis"},"challenge":{"level":"click","secret":"abcdefghijklmnopqrstuvwxyz012345"},"failure_mode":"fail_closed","ip_source":"from-remote-addr","_rules_":[{"_match_route_":["default/cc-test"],"rule_name":"route","ip_source":"from-header-x-forwarded-for","challenge":{"level":"basic","secret":"old-secret"},"failure_mode":"fail_open","rule_by_ip_items":[{"id":"10001","ip_source":"from-header-x-forwarded-for","query_per_second":1,"action":"challenge"}]}]}"#;
         let policies = parse_policies(raw).unwrap();
         let route = &policies.routes["default/cc-test"];
         assert!(policies.default.is_none());
         assert_eq!(route.redis.service_name, "global-redis");
         assert_eq!(route.challenge.secret, "abcdefghijklmnopqrstuvwxyz012345");
         assert!(matches!(route.failure_mode, FailureMode::FailClosed));
+        assert_eq!(route.ip_source, "from-remote-addr");
     }
     #[test]
     fn parses_higress_route_wrapper_without_global_policy() {
-        let raw = br#"{"redis":{"service_name":"redis"},"_rules_":[{"_match_route_":["default/cc-test"],"rule_name":"cc","rule_by_ip_items":[{"id":"10001","query_per_second":2}]}]}"#;
+        let raw = br#"{"redis":{"service_name":"redis"},"_rules_":[{"_match_route_":["default/cc-test"],"rule_name":"cc","ip_source":"from-remote-addr","error_status_codes":[500],"rule_by_ip_items":[{"id":"10001","query_per_second":2}]}]}"#;
         let policies = parse_policies(raw).unwrap();
         assert!(policies.default.is_none());
         assert_eq!(policies.routes["default/cc-test"].rule_name, "cc");
+        assert_eq!(policies.routes["default/cc-test"].ip_source, "from-header-x-forwarded-for");
+        assert_eq!(policies.routes["default/cc-test"].error_status_codes, vec![403, 404]);
         assert!(parse_policies(br#"{"_rules_":[{"rule_name":"cc"}]}"#).is_err());
     }
     #[test]
@@ -409,6 +414,8 @@ mod tests {
         assert!(parse_policies(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_threshold":{"query_per_second":1}}"#).err().unwrap().contains("global_threshold"));
         assert!(parse_policies(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"global_rule":{"rule_items":[]}}"#).err().unwrap().contains("global_rule"));
         assert_eq!(cfg.error_status_codes, vec![403, 404]);
+        assert_eq!(cfg.ip_source, "from-header-x-forwarded-for");
+        assert!(parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_source":"invalid","rule_by_ip_items":[{"id":"10001","query_per_second":1}]}"#).is_err());
         assert!(parse_policies(br#"{"redis":{"service_name":"redis"}}"#).unwrap().default.is_none());
     }
     #[test]

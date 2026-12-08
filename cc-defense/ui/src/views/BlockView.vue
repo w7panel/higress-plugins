@@ -1,33 +1,33 @@
 <template>
   <section class="page">
-    <p>放行优先于禁止访问，禁止访问优先于人机验证；命中后不再检查限流规则。规则永久生效，删除即可撤销。</p>
+    <div class="row heading"><h3>黑白名单</h3><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增规则</a-button></div>
     <a-table :columns="columns" :data="items" row-key="id" :pagination="false">
       <template #condition="{ record }">{{ typeNames[record.type] }} {{ record.name }} = {{ record.value }}</template>
       <template #action="{ record }">{{ actionNames[record.action] }}</template>
       <template #operation="{ record }">
-        <a-button type="text" @click="edit(record)">编辑</a-button>
-        <a-button type="text" status="danger" @click="items.splice(items.indexOf(record), 1)">删除</a-button>
+        <a-link @click="edit(record)">编辑</a-link>
+        <a-link status="danger" @click="items.splice(items.indexOf(record), 1); save()">删除</a-link>
       </template>
     </a-table>
-    <div class="row"><a-button @click="add">新增规则</a-button><a-button type="primary" :loading="saving" @click="save">保存配置</a-button></div>
+    <a-alert v-if="saveError" type="error">{{ saveError }} <a-link @click="save">重试</a-link></a-alert>
     <a-modal :visible="!!draft" :title="draft?.editing ? '编辑黑白名单' : '新增黑白名单'" :footer="false" @cancel="draft = null">
       <template v-if="draft">
       <a-form layout="vertical">
         <a-form-item label="匹配条件">
           <a-select v-model="draft.type" @change="draft.name = ''">
             <a-option value="limit_by_header">请求 Header</a-option>
-            <a-option value="limit_by_param">URL 参数</a-option>
-            <a-option value="limit_by_cookie">Cookie</a-option>
-            <a-option value="limit_by_consumer">Consumer</a-option>
-            <a-option value="limit_by_per_ip">源 IP</a-option>
+            <a-option value="limit_by_param">请求 URL 参数</a-option>
+            <a-option value="limit_by_cookie">请求 Cookie</a-option>
+            <a-option v-if="draft.type === 'limit_by_consumer'" value="limit_by_consumer" disabled>Consumer（已有规则）</a-option>
+            <a-option value="limit_by_per_ip">请求源 IP</a-option>
           </a-select>
         </a-form-item>
         <a-form-item v-if="draft.type !== 'limit_by_consumer'" label="匹配名称">
-          <a-select v-if="draft.type === 'limit_by_per_ip'" v-model="draft.name"><a-option value="from-remote-addr">连接来源 IP</a-option><a-option value="from-header-x-forwarded-for">X-Forwarded-For</a-option></a-select>
+          <a-input v-if="draft.type === 'limit_by_per_ip'" :model-value="clientIpSource" disabled />
           <a-input v-else v-model="draft.name" placeholder="Header、参数或 Cookie 名称" />
         </a-form-item>
         <a-form-item label="匹配值"><a-input v-model="draft.value" :placeholder="draft.type === 'limit_by_per_ip' ? 'IP 或 CIDR' : '需要匹配的值'" /></a-form-item>
-        <a-form-item label="处理动作"><a-select v-model="draft.action"><a-option value="allow">白名单 · 放行</a-option><a-option value="block">黑名单 · 禁止访问</a-option><a-option value="challenge">人机验证</a-option></a-select></a-form-item>
+        <a-form-item label="处理动作"><a-select v-model="draft.action"><a-option value="allow">白名单 · 放行</a-option><a-option value="block">黑名单 · 禁止访问</a-option><a-option value="challenge">黑名单 · 人机验证</a-option></a-select></a-form-item>
       </a-form>
       <div class="row"><a-button @click="draft = null">取消</a-button><a-button type="primary" @click="confirmDraft">确定</a-button></div>
       </template>
@@ -36,9 +36,11 @@
 </template>
 
 <script>
-import { clone, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { clientIpSource, clone, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { IconPlus } from '@arco-design/web-vue/es/icon'
 
-const fresh = () => ({ id: String(Date.now()) + String(Math.floor(Math.random() * 10000)), type: 'limit_by_header', name: '', value: '', action: 'block' })
+const fresh = id => ({ id, type: 'limit_by_header', name: '', value: '', action: 'block' })
+const nextId = items => { const used = new Set(items.map(item => String(item.id))); let id = 10001; while (used.has(String(id))) id += 1; return String(id) }
 const columns = [
   { title: 'ID', dataIndex: 'id', width: 160 },
   { title: '匹配条件', slotName: 'condition' },
@@ -47,54 +49,65 @@ const columns = [
 ]
 
 export default {
+  components: { IconPlus },
   data() {
     return {
       saving: false,
+      pendingSave: false,
+      saveError: '',
       draft: null,
       columns,
-      typeNames: { limit_by_header: 'Header', limit_by_param: 'URL 参数', limit_by_cookie: 'Cookie', limit_by_consumer: 'Consumer', limit_by_per_ip: '源 IP' },
+      typeNames: { limit_by_header: '请求 Header', limit_by_param: '请求 URL 参数', limit_by_cookie: '请求 Cookie', limit_by_consumer: 'Consumer', limit_by_per_ip: '请求源 IP' },
       actionNames: { allow: '放行', block: '禁止访问', challenge: '人机验证' },
-      items: (pluginState.config.list_items || []).map(item => {
+      items: (pluginState.config.list_items || []).map((item, index) => {
         const type = Object.keys(item).find(key => key.startsWith('limit_by_')) || 'limit_by_header'
-        return { id: item.id || fresh().id, type, name: item[type], value: item.limit_keys?.[0]?.key || '', action: item.action || 'block' }
+        return { id: item.id || String(10001 + index), type, name: type === 'limit_by_per_ip' ? clientIpSource() : item[type], value: item.limit_keys?.[0]?.key || '', action: item.action || 'block' }
       }),
     }
   },
+  computed: { clientIpSource },
   methods: {
-    add() { this.draft = { ...fresh(), editing: false } },
+    add() { this.draft = { ...fresh(nextId([...(pluginState.config.rule_by_ip_items || []), ...(pluginState.config.rule_by_service_items || []), ...this.items])), editing: false } },
     edit(item) { this.draft = { ...item, editing: true } },
     confirmDraft() {
+      if (this.draft.type === 'limit_by_per_ip') this.draft.name = this.clientIpSource
       if ((!this.draft.name && this.draft.type !== 'limit_by_consumer') || !this.draft.value) {
         this.$message.error('请补全匹配条件'); return
       }
       const item = { ...this.draft }
+      if (item.type === 'limit_by_per_ip') item.name = this.clientIpSource
       delete item.editing
       const index = this.items.findIndex(current => current.id === item.id)
       if (index < 0) this.items.push(item)
       else this.items.splice(index, 1, item)
       this.draft = null
+      this.save()
     },
     async save() {
+      if (this.saving) { this.pendingSave = true; return }
+      this.saving = true
+      try {
+        do { this.pendingSave = false; await this.persistCurrent() } while (this.pendingSave)
+        this.saveError = ''
+      } catch (error) { this.pendingSave = false; this.saveError = error?.message || '保存失败' }
+      finally { this.saving = false }
+    },
+    async persistCurrent() {
       if (this.items.some(item => item.action === 'challenge') &&
         !(pluginState.configScope === 'rule' ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.secret)) {
-        this.$message.error('请先配置人机验证'); return
+        throw new Error('请先配置人机验证')
       }
       for (const [index, item] of this.items.entries()) {
         if ((!item.name && item.type !== 'limit_by_consumer') || !item.value) {
-          this.$message.error(`请补全规则 ${index + 1}`); return
+          throw new Error(`请补全规则 ${index + 1}`)
         }
       }
-      this.saving = true
-      try {
-        const config = clone(pluginState.config)
-        config.list_items = this.items.map(item => ({ id: item.id, [item.type]: item.type === 'limit_by_consumer' ? '' : item.name, limit_keys: [{ key: item.value }], action: item.action }))
-        await persistPluginConfig(config)
-        this.$message.success('配置已保存')
-      } catch (error) { this.$message.error(error?.message || '保存失败') }
-      finally { this.saving = false }
+      const config = clone(pluginState.config)
+      config.list_items = this.items.map(item => ({ id: item.id, [item.type]: item.type === 'limit_by_consumer' ? '' : item.type === 'limit_by_per_ip' ? this.clientIpSource : item.name, limit_keys: [{ key: item.value }], action: item.action }))
+      await persistPluginConfig(config, ['list_items'])
     },
   },
 }
 </script>
 
-<style scoped>.page p{margin:0 0 16px}.card{padding:16px;margin:16px 0;border:1px solid #e5e6eb;border-radius:8px}.row{display:flex;align-items:center;justify-content:space-between;gap:16px}</style>
+<style scoped>.row{display:flex;align-items:center;justify-content:space-between;gap:16px}.heading{margin-bottom:16px}.heading h3{margin:0;font-size:16px}.actions{justify-content:flex-end;margin-top:16px}</style>

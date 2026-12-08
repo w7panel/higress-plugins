@@ -12,7 +12,7 @@
       </div>
       <div class="setting-row">
         <strong>防护模式</strong>
-        <a-radio-group class="choice-cards" :model-value="model.effective.protectionMode" :disabled="model.followingGlobal || !model.active.enabled" @change="value => model.active.protectionMode = value">
+        <a-radio-group class="choice-cards" :model-value="model.effective.protectionMode" :disabled="model.followingGlobal || !model.active.enabled" @change="value => model.updateSetting('protectionMode', value)">
           <a-radio value="custom">拦截模式<small>发现攻击后拦截并记录</small></a-radio>
           <a-radio value="observe">观察模式<small>只记录攻击事件</small></a-radio>
           <a-radio value="maintenance">维护模式<small>返回站点维护页面</small></a-radio>
@@ -20,7 +20,7 @@
       </div>
       <div class="setting-row">
         <strong>防护强度</strong>
-        <a-radio-group class="choice-cards" :model-value="model.effective.paranoiaLevel" :disabled="model.followingGlobal || !model.active.enabled" @change="value => model.active.paranoiaLevel = value">
+        <a-radio-group class="choice-cards" :model-value="model.effective.paranoiaLevel" :disabled="model.followingGlobal || !model.active.enabled" @change="value => model.updateSetting('paranoiaLevel', value)">
           <a-radio v-for="(option, index) in [['平衡', '极少误报'], ['增强', '少量误报'], ['严格', '较多误报'], ['极限', '大量误报']]" :key="index" :value="index + 1">{{ option[0] }}（PL{{ index + 1 }}）<small>{{ option[1] }}</small></a-radio>
         </a-radio-group>
       </div>
@@ -29,8 +29,8 @@
         <div class="filters">
           <a-checkbox :model-value="true" disabled>请求头</a-checkbox>
           <a-checkbox :model-value="true" disabled>响应头</a-checkbox>
-          <a-checkbox :model-value="model.effective.requestBodyAccess" :disabled="model.followingGlobal || !model.active.enabled" @change="value => model.active.requestBodyAccess = value">请求体</a-checkbox>
-          <a-checkbox :model-value="model.effective.responseBodyAccess" :disabled="model.followingGlobal || !model.active.enabled" @change="value => model.active.responseBodyAccess = value">响应体</a-checkbox>
+          <a-checkbox :model-value="model.effective.requestBodyAccess" :disabled="model.followingGlobal || !model.active.enabled" @change="value => model.updateSetting('requestBodyAccess', value)">请求体</a-checkbox>
+          <a-checkbox :model-value="model.effective.responseBodyAccess" :disabled="model.followingGlobal || !model.active.enabled" @change="value => model.updateSetting('responseBodyAccess', value)">响应体</a-checkbox>
         </div>
       </div>
     </section>
@@ -50,7 +50,6 @@
             </template>
           </a-table>
         </section>
-    <div class="actions"><a-button type="primary" :loading="model.saving" @click="model.save">保存配置</a-button></div>
     </div>
 </template>
 

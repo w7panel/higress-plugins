@@ -1,7 +1,8 @@
 <template>
   <section class="settings-page">
     <a-alert v-if="pluginState.configScope !== 'global'" type="info">系统配置由管理员在全局配置中设置。</a-alert>
-    <div v-else class="settings-section">
+    <template v-else>
+    <div class="settings-section">
       <h2>系统配置 · Redis</h2>
       <a-form :model="form" layout="vertical" class="settings-form">
         <div class="form-grid">
@@ -28,13 +29,20 @@
             <a-input-number v-model="form.redis.database" :min="0" class="full-control" />
           </a-form-item>
         </div>
+      </a-form>
+    </div>
+    <div class="settings-section">
+      <h2>系统配置 · 防护统计</h2>
+      <a-form :model="form" layout="vertical" class="settings-form">
         <a-form-item label="Redis 故障时"><a-select v-model="form.failure_mode"><a-option value="fail_open">放行请求</a-option><a-option value="fail_closed">拒绝请求</a-option></a-select></a-form-item>
         <a-form-item label="错误页状态码">
           <a-input v-model="form.error_status_codes" placeholder="403,404" />
           <template #extra>多个状态码用英文逗号分隔；用于按错误页次数限流。</template>
         </a-form-item>
+        <a-form-item label="客户端 IP 来源"><a-select v-model="form.ip_source"><a-option value="from-header-x-forwarded-for">from-header-x-forwarded-for</a-option><a-option value="from-remote-addr">from-remote-addr</a-option></a-select></a-form-item>
       </a-form>
     </div>
+    </template>
 
     <div v-if="pluginState.configScope === 'global'" class="page-actions">
       <a-button type="primary" :loading="saving" @click="submit">保存配置</a-button>
@@ -54,6 +62,7 @@ export default {
       form: {
         failure_mode: config.failure_mode || 'fail_open',
         error_status_codes: (config.error_status_codes || [403, 404]).join(','),
+        ip_source: config.ip_source || 'from-header-x-forwarded-for',
         redis: {
           service_name: config?.redis?.service_name || '',
           service_port: Number(config?.redis?.service_port || 6379),
@@ -83,6 +92,7 @@ export default {
         ...clone(pluginState.config),
         failure_mode: this.form.failure_mode,
         error_status_codes: [...new Set(this.form.error_status_codes.split(',').map(value => Number(value.trim())))],
+        ip_source: this.form.ip_source,
         redis: {
           service_name: this.form.redis.service_name,
           service_port: Number(this.form.redis.service_port || 6379),
@@ -99,7 +109,7 @@ export default {
       if (!this.validate()) return
       this.saving = true
       try {
-        await persistPluginConfig(this.buildConfig())
+        await persistPluginConfig(this.buildConfig(), ['redis', 'failure_mode', 'error_status_codes', 'ip_source'])
         this.$message.success('配置已保存')
       } catch (error) {
         this.$message.error(error?.message || '配置保存失败')
@@ -118,7 +128,6 @@ export default {
 
 .settings-section {
   padding: 16px;
-  background: #f7f8fa;
   border: 1px solid #e5e6eb;
   border-radius: 4px;
 }

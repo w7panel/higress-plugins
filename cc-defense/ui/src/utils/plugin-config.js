@@ -11,6 +11,7 @@ export const pluginState = reactive({
   path: '',
   sharedRedisConfigured: false,
   sharedChallengeConfigured: false,
+  sharedIpSource: 'from-header-x-forwarded-for',
 })
 
 export function clone(value) {
@@ -56,16 +57,26 @@ export function loadPluginState() {
   pluginState.path = typeof props.path === 'string' ? props.path : ''
   pluginState.sharedRedisConfigured = props.sharedRedisConfigured ?? Boolean(props.globalPluginConfig?.redis?.service_name)
   pluginState.sharedChallengeConfigured = props.sharedChallengeConfigured ?? Boolean(props.globalPluginConfig?.challenge?.secret)
+  pluginState.sharedIpSource = props.globalPluginConfig?.ip_source || 'from-header-x-forwarded-for'
 }
 
-export async function persistPluginConfig(config) {
+export const clientIpSource = () => pluginState.configScope === 'rule' ? pluginState.sharedIpSource : pluginState.config.ip_source || 'from-header-x-forwarded-for'
+
+let saveQueue = Promise.resolve()
+
+export function persistPluginConfig(config, keys) {
   const savePluginConfig = getPluginProps().savePluginConfig
   if (typeof savePluginConfig !== 'function') {
     throw new Error('当前运行环境未提供 savePluginConfig')
   }
-  const hasRules = Boolean(config.rule_by_ip_items?.length || config.rule_by_service_items?.length || config.list_items?.length)
-  const enabled = pluginState.configScope === 'rule' ? hasRules && pluginState.enabled : pluginState.enabled
-  const saved = clone(config)
+  const scope = pluginState.configScope
+  const requestedEnabled = pluginState.enabled
+  const task = saveQueue.then(async () => {
+  const saved = keys ? clone(pluginState.config) : clone(config)
+  if (keys) for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(config, key)) saved[key] = config[key] && typeof config[key] === 'object' ? clone(config[key]) : config[key]
+    else delete saved[key]
+  }
   delete saved.global_threshold
   delete saved.block_items
   delete saved.rejected_code
@@ -73,14 +84,21 @@ export async function persistPluginConfig(config) {
   delete saved.global_rule
   delete saved.rule_items
   delete saved.show_limit_quota_header
-  if (pluginState.configScope === 'rule') {
+  saved.rule_by_ip_items?.forEach(item => { delete item.ip_source })
+  if (scope === 'rule') {
     delete saved.redis
     delete saved.challenge
     delete saved.failure_mode
     delete saved.error_status_codes
+    delete saved.ip_source
   }
+  const hasRules = Boolean(saved.rule_by_ip_items?.length || saved.rule_by_service_items?.length || saved.list_items?.length)
+  const enabled = scope === 'rule' ? hasRules && requestedEnabled : requestedEnabled
   await Promise.resolve(savePluginConfig(saved, enabled))
   pluginState.enabled = enabled
   pluginState.config = saved
   return pluginState.config
+  })
+  saveQueue = task.catch(() => {})
+  return task
 }

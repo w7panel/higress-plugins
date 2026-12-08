@@ -11,7 +11,7 @@
       <a-input v-model="sourceIp" placeholder="源 IP" allow-clear @press-enter="search" />
       <a-input v-model="keyword" placeholder="请求路径" allow-clear @press-enter="search" />
       <a-range-picker v-model="range" show-time value-format="YYYY-MM-DD HH:mm:ss" @change="search" />
-      <a-button type="primary" :loading="loading" @click="search">查询</a-button>
+      <a-button type="primary" :loading="loading" @click="search"><template #icon><icon-search /></template>查询</a-button>
     </div>
     <a-tabs v-model:active-key="view" @change="search">
       <a-tab-pane key="events" title="攻击事件" />
@@ -36,11 +36,12 @@
 <script>
 import { getPluginProps, pluginState } from '@/utils/plugin-config'
 import { openTrafficInstall, trafficInstalled } from '@/utils/traffic-metrics.mjs'
+import { IconSearch } from '@arco-design/web-vue/es/icon'
 
 const dateTime = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`
 const startOfToday = () => { const date = new Date(); date.setHours(0, 0, 0, 0); return date }
 const displayTime = value => value && !Number.isNaN(new Date(value).getTime()) ? dateTime(new Date(value)) : '—'
-const actionNames = { block: '禁止访问', challenge: '人机验证', pass: '验证通过', observe: '观察放行' }
+const actionNames = { block: '禁止访问', challenge: '人机验证', observe: '观察放行' }
 const columns = {
   events: [
     { title: '源 IP', dataIndex: 'sourceIp', width: 130 }, { title: '请求信息', slotName: 'request' },
@@ -55,6 +56,7 @@ const columns = {
 }
 
 export default {
+  components: { IconSearch },
   data() {
     const start = startOfToday(); const end = new Date(start); end.setDate(end.getDate() + 1)
     return { pluginState, view: 'events', domain: '', sourceIp: '', keyword: '', range: [dateTime(start), dateTime(end)], page: 1, rows: [], hasMore: false, loading: false, error: '', checkingMetrics: false, hasMetrics: false, metricsError: '' }
@@ -93,7 +95,7 @@ export default {
         const data = payload?.data
         if (!Array.isArray(data?.list)) throw new Error('日志响应格式无效')
         this.hasMore = !!data.hasMore
-        this.rows = data.list.map((row, index) => ({ ...row, key: `${this.page}-${index}`, request: this.view === 'events' ? (row.domain || '—') : `${row.domain || ''}${row.path || ''}`,
+        this.rows = data.list.filter(row => row.action !== 'pass').map((row, index) => ({ ...row, key: `${this.page}-${index}`, request: this.view === 'events' ? (row.domain || '—') : `${row.domain || ''}${row.path || ''}`,
           action: actionNames[row.action] || row.action || '—',
           time: displayTime(row.time), startTime: displayTime(row.startTime),
           duration: row.startTime && row.time ? `${Math.max(0, Math.ceil((new Date(row.time) - new Date(row.startTime)) / 1000))} 秒` : '—' }))

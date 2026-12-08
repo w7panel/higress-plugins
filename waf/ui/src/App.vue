@@ -1,5 +1,6 @@
 <template>
   <main class="waf-page">
+    <a-alert v-if="saveError" type="error">{{ saveError }} <a-link @click="save">重试</a-link></a-alert>
     <component :is="currentPageComponent" :model="pageModel" />
   </main>
 </template>
@@ -23,7 +24,7 @@ export default {
   data() {
     return {
       scope: 'global', domain: '', page: 'protection', global: empty(), own: empty(), confirmFollowVisible: false, systemRules: [], baseCategories: [], sections: ['通用规则', '业务规则', '补充规则'],
-      draft: null, detail: null, detailVisible: false, logs: [], saving: false, loadingLogs: false, checkingMetrics: false, hasMetrics: false, metricsError: '',
+      draft: null, detail: null, detailVisible: false, logs: [], saving: false, saveError: '', pendingSave: null, loadingLogs: false, checkingMetrics: false, hasMetrics: false, metricsError: '',
       logView: 'events', logPage: 1, logHasMore: false, logRange: defaultLogRange(), logPickingStart: '', logDomain: '', logSourceIp: '', logPath: '', logStatus: '', logMinAttacks: undefined, logAction: '', refreshInterval: 0, logTimer: null, logRequest: 0,
       categoryColumns: [{ title: '防护名称', dataIndex: 'titleZh' }, { title: '严格程度', render: () => '-', width: 100 }, { title: '状态', slotName: 'categoryEnabled', width: 130 }],
       ruleColumns: [{ width: 48 }, { slotName: 'ruleName' }, { dataIndex: 'paranoiaLevel', render: ({ record }) => record.paranoiaLevel ? `PL${record.paranoiaLevel}` : '-', width: 100 }, { slotName: 'ruleEnabled', width: 130 }],
@@ -68,17 +69,20 @@ export default {
       this.page = page
       if (window.location.hash !== `#/${page}`) window.location.hash = `/${page}`
     },
-    setEnabled(value) { this.active.enabled = value },
+    setEnabled(value) { this.active.enabled = value; this.save() },
+    updateSetting(key, value) { this.active[key] = value; this.save() },
     setFollowingGlobal(value) {
       if (value) this.confirmFollowVisible = true
-      else { this.confirmFollowVisible = false; this.own = { ...copy(this.global), followingGlobal: false } }
+      else { this.confirmFollowVisible = false; this.own = { ...copy(this.global), customRules: [], followingGlobal: false }; this.save() }
     },
-    confirmFollowingGlobal() { this.own.followingGlobal = true; this.confirmFollowVisible = false },
+    confirmFollowingGlobal() { this.own.followingGlobal = true; this.confirmFollowVisible = false; this.save() },
     categoryEnabled(name) { return (this.scope === 'rule' && !this.followingGlobal && name in this.own.categories ? this.own.categories[name] : this.global.categories[name]) ?? this.baseCategories.find(item => item.name === name)?.section === '通用规则' },
-    setCategory(name, value) { this.active.categories[name] = value },
+    setCategory(name, value) { this.active.categories[name] = value; this.save() },
     categoryRules(name) { return name === SUPPLEMENTAL_CATEGORY ? this.global.supplementalRules.map(rule => ({ ...rule, nameZh: rule.name })) : this.systemRules.filter(rule => rule.file === name) },
     ruleEnabled(id) { return (this.scope === 'rule' && !this.followingGlobal && id in this.own.ruleStates ? this.own.ruleStates[id] : this.global.ruleStates[id]) !== false },
-    setRule(id, value) { this.active.ruleStates[id] = value },
+    setRule(id, value) { this.active.ruleStates[id] = value; this.save() },
+    setException(id, value) { const rule = this.active.customRules.find(item => item.id === id); if (rule) { rule.enabled = value; this.save() } },
+    removeException(id) { this.active.customRules = this.active.customRules.filter(item => item.id !== id); this.save() },
     startDraft() {
       const ids = this.global.supplementalRules.map(rule => rule.id)
       this.draft = { id: Math.max(999999, ...ids) + 1, name: '', rule: '', editing: false }
@@ -133,13 +137,17 @@ export default {
       } catch (error) { this.$message.error(error.message || '加载 WAF 配置失败') }
     },
     async save() {
-      if (this.draft) return this.$message.error('请先完成补充规则编辑')
+      this.pendingSave = { context: props(), input: copy(this.active) }
+      if (this.saving) return
       this.saving = true
       try {
-        await saveWafConfig(props(), this.active)
-        this.$message.success('保存成功')
-        await this.load()
-      } catch (error) { this.$message.error(error.message || '保存失败') }
+        while (this.pendingSave) {
+          const { context, input } = this.pendingSave
+          this.pendingSave = null
+          await saveWafConfig(context, input)
+        }
+        this.saveError = ''
+      } catch (error) { this.pendingSave = null; this.saveError = error.message || '保存失败' }
       finally { this.saving = false }
     },
     ruleNames(ids) { return (ids || []).map(id => this.systemRules.find(rule => rule.id === Number(id))?.nameZh || this.global.supplementalRules.find(rule => rule.id === Number(id))?.name).filter(Boolean).join('、') },
