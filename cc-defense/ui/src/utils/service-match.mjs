@@ -10,7 +10,7 @@ const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export function readMatch(selector, key) {
   const type = Object.keys(selectors).find(name => selectors[name].includes(selector)) || 'header'
   const all = (selector === selectors[type][1] && selector !== selectors[type][0] && key === '*') || (type === 'ip' && key === '0.0.0.0/0')
-  if (type === 'ip') return { type, mode: key.includes('/') ? 'range' : 'exact', value: all ? '' : key, all }
+  if (type === 'ip') return { type, mode: key.startsWith('group:') ? 'group' : key.includes('/') ? 'range' : 'exact', value: all ? '' : key.replace(/^group:/, ''), all }
   if (all) return { type, mode: 'exact', value: '', all }
   if (selector === selectors[type][0]) return { type, mode: 'exact', value: key, all }
   const pattern = key.startsWith('regexp:') ? key.slice(7) : key
@@ -30,6 +30,10 @@ export function buildMatch(type, mode, value, all) {
   const input = value.trim()
   if (!input) throw new Error('请填写匹配值')
   if (type === 'ip') {
+    if (mode === 'group') {
+      if (!input) throw new Error('请选择 IP 组')
+      return { selector: selectors.ip[1], key: `group:${input}` }
+    }
     const [ip, prefix, extra] = input.split('/')
     if (!validIp(ip) || extra !== undefined || (mode === 'exact' && prefix !== undefined) ||
         (mode === 'range' && (prefix === undefined || !/^\d+$/.test(prefix) || Number(prefix) > (ip.includes(':') ? 128 : 32)))) throw new Error(mode === 'range' ? '请输入有效的 CIDR' : '请输入有效的 IP')

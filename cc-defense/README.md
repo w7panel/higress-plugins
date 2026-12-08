@@ -10,6 +10,8 @@
 
 `rule_by_service_items` 最多 10 条主规则。每条包含稳定 `id`、匹配类型及名称、`enabled`、`action`、`penalty_seconds`，以及 1–100 条 `limit_keys` 子规则。相同类型和名称的新增规则在界面中合并为子规则。服务规则的子阈值使用 `query_` 系列。`list_items` 继续保存黑白名单，白名单优先于禁止访问，禁止访问优先于人机验证。源 IP 规则以 `limit_by_per_ip: ""` 表示匹配类型，IP 来源统一取系统配置的 `ip_source`。
 
+全局配置的 `ip_groups` 保存 IP 组，域名规则从全局配置继承。每组包含稳定 `id`、`name`、`cidrs`（每项必须为 CIDR）和 `regions`。附加地址格式为 `{ "field": "country|province|city|isp", "value": "中国", "exclude": false }`，按 ip2region 的 `国家|省份|城市|ISP` 字段精确匹配；多个 CIDR 和附加地址是或关系，先匹配 CIDR。源 IP 规则使用 `limit_keys[].key: "group:<组 ID>"` 引用。删除组后，引用它的规则不会匹配，需同步修改规则。ip2region IPv4/IPv6 xdb 数据来自 [ip2region](https://github.com/lionsoul2014/ip2region) 的 `babade7432a50f33f683d30ff9f2872ce9d4ca67` 提交，许可证见 `wasm-rust/assets/IP2REGION-LICENSE.md`。
+
 `protection_mode: observe` 只记录触发日志、输出 `X-RateLimit-Limit` 和 `X-RateLimit-Remaining` 响应头，放行请求；`block` 执行规则动作。日志中的 `rule_id` 与规则配置 ID 一致，`rule_detail` 提供触发详情。
 
 人机验证配置为 `challenge: {"level":"basic|click|slider","ttl_seconds":1800,"secret":"至少 32 字节的共享密钥"}`。MicroApp 首次保存时产生随机密钥。网关通过一次性挑战值和签名 Cookie 放行；Redis 故障按 `failure_mode` 处理。

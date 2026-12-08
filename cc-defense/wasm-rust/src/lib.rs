@@ -1,4 +1,5 @@
 mod config;
+mod ip_region;
 mod challenge;
 
 use config::{Action as RuleAction, Config, CounterKind, FailureMode, ListAction, ProtectionMode};
@@ -120,7 +121,7 @@ impl Stream {
             let Some((kind, name)) = rule.selector() else { continue };
             let name = if kind == "per_ip" { cfg.ip_source.as_str() } else { name };
             let Some(value) = self.value_for(cfg, kind, name) else { continue };
-            let Some(item) = rule.match_value(&value) else { continue };
+            let Some(item) = rule.match_value(&value, &cfg.ip_groups) else { continue };
             let Some((count, window)) = item.threshold.quota() else { continue };
             found.push(Match { key: format!("service:{}:{kind}:{name}:{window}:{}", rule.id, hex::encode(Sha256::digest(value.as_bytes()))),
                 rule_id: rule.id.clone(), detail: format!("{kind}[{name}] = {}", item.key), count, window,
@@ -147,7 +148,7 @@ fn list_action(cfg: &Config, value_for: impl Fn(&str, &str) -> Option<String>) -
         if !item.rule.enabled { continue; }
         let Some((kind, name)) = item.rule.selector() else { continue };
         let Some(value) = value_for(kind, name) else { continue };
-        if item.rule.match_value(&value).is_none() { continue; }
+        if item.rule.match_value(&value, &cfg.ip_groups).is_none() { continue; }
         if item.action == ListAction::Allow { return Some((ListAction::Allow, item.rule.id.clone())); }
         match item.action {
             ListAction::Block => blocked = Some(item.rule.id.clone()),

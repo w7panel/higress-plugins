@@ -62,10 +62,11 @@
           <template #label>匹配值 <a-checkbox v-model="draft.all" :disabled="draft.matchType === 'consumer'">全量匹配</a-checkbox></template>
           <div class="inline">
             <a-select v-if="draft.matchType !== 'consumer'" v-model="draft.matchMode" :disabled="draft.all">
-              <template v-if="draft.matchType === 'ip'"><a-option value="exact">精准 IP 匹配</a-option><a-option value="range">IP 段匹配</a-option></template>
+              <template v-if="draft.matchType === 'ip'"><a-option value="exact">精准 IP 匹配</a-option><a-option value="range">IP 段匹配</a-option><a-option value="group">IP 组</a-option></template>
               <template v-else><a-option value="exact">精准匹配</a-option><a-option value="prefix">前缀匹配</a-option><a-option value="regex">正则匹配</a-option></template>
             </a-select>
-            <a-input v-model="draft.matchValue" :disabled="draft.all" :placeholder="draft.matchType === 'ip' ? 'IP 或 CIDR' : '匹配值'" />
+            <a-select v-if="draft.matchType === 'ip' && draft.matchMode === 'group'" v-model="draft.matchValue" :disabled="draft.all" placeholder="选择 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select>
+            <a-input v-else v-model="draft.matchValue" :disabled="draft.all" :placeholder="draft.matchType === 'ip' ? 'IP 或 CIDR' : '匹配值'" />
           </div>
         </a-form-item>
         <a-form-item v-if="draft.target !== 'service'" label="限流阈值"><div class="inline">
@@ -84,7 +85,7 @@
 </template>
 
 <script>
-import { clientIpSource, clone, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { clientIpSource, clone, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
 import { buildMatch, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
@@ -141,12 +142,13 @@ export default {
     serviceRows() { return this.serviceItems.flatMap(rule => [{ rowId: rule.id, id: rule.id, rule }, ...rule.limit_keys.map((child, index) => ({ rowId: `${rule.id}-${index}`, id: '—', rule, child }))]) },
     draftTitle() { return this.draft?.target === 'ip' ? '编辑基础防护' : this.draft?.target?.includes('child') ? '编辑子规则' : '服务防护规则' },
     clientIpSource,
+    ipGroups,
     availableKinds() { return this.draft?.target === 'ip' ? kindOptions : kindOptions.slice(0, 1) },
   },
   methods: {
     ipText(item) { return item.value ? `某 IP ${periods.find(p => p.value === item.period)?.label}达到 ${item.value}，${item.penalty_seconds} 秒内${item.action === 'challenge' ? '人机验证' : '禁止访问'}` : '未设置' },
     serviceText(rule) { return `${selectorOptions.find(item => item.value === rule.selector)?.label || rule.selector} [${rule.selector === 'limit_by_per_ip' ? this.clientIpSource : rule.name || 'Consumer'}]，触发后 ${rule.penalty_seconds} 秒内${rule.action === 'challenge' ? '人机验证' : '禁止访问'}` },
-    childText(child) { return `${child.all ? '全量匹配' : `值为 ${child.matchValue}`} 时，${periods.find(item => item.value === child.period)?.label}达到 ${child.value}` },
+    childText(child) { return `${child.all ? '全量匹配' : `值为 ${child.matchMode === 'group' ? this.ipGroups.find(group => group.id === child.matchValue)?.name || '已删除的 IP 组' : child.matchValue}`} 时，${periods.find(item => item.value === child.period)?.label}达到 ${child.value}` },
     openIp(item) { this.draft = withPeriod({ ...item, penalty_seconds: item.value ? item.penalty_seconds : 300, target: 'ip' }) },
     openService(rule) { this.draft = rule ? { ...rule, matchType: rule.selector.includes('consumer') ? 'consumer' : readMatch(rule.selector, rule.limit_keys[0]?.key || '').type, target: 'service' } : withPeriod({ target: 'new-service', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', period: 'query_per_second', value: 1, penalty_seconds: 300, action: 'block' }) },
     openChild(rule, child) { this.draft = child ? withPeriod({ ...child, matchType: rule.selector.includes('consumer') ? 'consumer' : readMatch(rule.selector, child.key).type, matchValue: rule.selector.includes('consumer') ? child.key : child.matchValue, all: rule.selector.includes('consumer') ? false : child.all, target: 'child', ruleId: rule.id, childIndex: rule.limit_keys.indexOf(child) }) : withPeriod({ target: 'new-child', matchType: rule.selector.includes('consumer') ? 'consumer' : readMatch(rule.selector, rule.limit_keys[0]?.key || '').type, matchMode: rule.limit_keys[0]?.matchMode || 'exact', matchValue: '', all: false, ruleId: rule.id, period: 'query_per_second', value: 1 }) },
@@ -159,6 +161,7 @@ export default {
       if (['service', 'new-service'].includes(d.target) && !['consumer', 'ip'].includes(d.matchType) && !d.name.trim()) return this.$message.error('请填写匹配名称')
       if (d.target !== 'service' && (!Number.isInteger(Number(d.value)) || Number(d.value) < 1)) return this.$message.error('请填写正整数阈值')
       if (['child', 'new-child', 'new-service'].includes(d.target)) {
+        if (d.matchType === 'ip' && d.matchMode === 'group' && !this.ipGroups.some(group => group.id === d.matchValue)) return this.$message.error('请选择有效的 IP 组')
         try {
           const match = d.matchType === 'consumer' ? { selector: d.target === 'new-service' ? 'limit_by_consumer' : this.serviceItems.find(item => item.id === d.ruleId)?.selector, key: d.matchValue.trim() } : buildMatch(d.matchType, d.matchMode, d.matchValue, d.all)
           if (!match.key) throw new Error('请填写匹配值')

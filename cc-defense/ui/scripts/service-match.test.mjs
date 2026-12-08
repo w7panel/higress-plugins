@@ -20,3 +20,8 @@ test('IP and CIDR modes reject the wrong value shape', () => {
   assert.throws(() => buildMatch('ip', 'range', '192.0.2.0/33', false), /CIDR/)
   assert.throws(() => buildMatch('ip', 'range', '999.0.2.0/24', false), /CIDR/)
 })
+
+test('IP groups keep a stable reference in source IP rules', () => {
+  assert.deepEqual(buildMatch('ip', 'group', 'group-1', false), { selector: 'limit_by_per_ip', key: 'group:group-1' })
+  assert.deepEqual(readMatch('limit_by_per_ip', 'group:group-1'), { type: 'ip', mode: 'group', value: 'group-1', all: false })
+})

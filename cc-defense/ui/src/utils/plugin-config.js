@@ -12,6 +12,7 @@ export const pluginState = reactive({
   sharedRedisConfigured: false,
   sharedChallengeConfigured: false,
   sharedIpSource: 'from-header-x-forwarded-for',
+  sharedIpGroups: [],
 })
 
 export function clone(value) {
@@ -58,9 +59,11 @@ export function loadPluginState() {
   pluginState.sharedRedisConfigured = props.sharedRedisConfigured ?? Boolean(props.globalPluginConfig?.redis?.service_name)
   pluginState.sharedChallengeConfigured = props.sharedChallengeConfigured ?? Boolean(props.globalPluginConfig?.challenge?.secret)
   pluginState.sharedIpSource = props.globalPluginConfig?.ip_source || 'from-header-x-forwarded-for'
+  pluginState.sharedIpGroups = props.globalPluginConfig?.ip_groups || []
 }
 
 export const clientIpSource = () => pluginState.configScope === 'rule' ? pluginState.sharedIpSource : pluginState.config.ip_source || 'from-header-x-forwarded-for'
+export const ipGroups = () => pluginState.configScope === 'rule' ? pluginState.sharedIpGroups : pluginState.config.ip_groups || []
 
 let saveQueue = Promise.resolve()
 
@@ -86,6 +89,7 @@ export function persistPluginConfig(config, keys) {
   delete saved.show_limit_quota_header
   saved.rule_by_ip_items?.forEach(item => { delete item.ip_source })
   if (scope === 'rule') {
+    delete saved.ip_groups
     delete saved.redis
     delete saved.challenge
     delete saved.failure_mode

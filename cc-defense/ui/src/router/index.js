@@ -4,6 +4,7 @@ import ResponseRedisView from '@/views/ResponseRedisView.vue'
 import BlockView from '@/views/BlockView.vue'
 import ChallengeView from '@/views/ChallengeView.vue'
 import LogsView from '@/views/LogsView.vue'
+import IpGroupsView from '@/views/IpGroupsView.vue'
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -23,6 +24,12 @@ const router = createRouter({
       name: 'blocks',
       component: BlockView,
       meta: { title: '黑白名单' },
+    },
+    {
+      path: '/ip-groups',
+      name: 'ip-groups',
+      component: IpGroupsView,
+      meta: { title: 'IP 组' },
     },
     {
       path: '/challenge',

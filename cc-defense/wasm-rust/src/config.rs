@@ -9,6 +9,7 @@ pub struct Config {
     #[serde(default)] pub rule_by_ip_items: Vec<IpRule>,
     #[serde(default)] pub rule_by_service_items: Vec<Rule>,
     #[serde(default)] pub list_items: Vec<ListRule>,
+    #[serde(default)] pub ip_groups: Vec<IpGroup>,
     #[serde(default)] pub protection_mode: ProtectionMode,
     #[serde(default = "default_error_status_codes")] pub error_status_codes: Vec<u32>,
     #[serde(default = "default_ip_source")] pub ip_source: String,
@@ -77,6 +78,34 @@ pub struct IpRule {
     pub id: String,
     #[serde(default = "default_enabled")] pub enabled: bool,
     #[serde(flatten)] pub threshold: Threshold,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct IpGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(default)] pub cidrs: Vec<String>,
+    #[serde(default)] pub regions: Vec<RegionRule>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RegionRule {
+    pub field: String,
+    pub value: String,
+    #[serde(default)] pub exclude: bool,
+}
+
+impl IpGroup {
+    fn matches(&self, ip: &str) -> bool {
+        if self.cidrs.iter().any(|cidr| ip_matches(cidr, ip)) { return true; }
+        if self.regions.is_empty() { return false; }
+        let Some(region) = crate::ip_region::lookup(ip) else { return false; };
+        self.regions.iter().any(|rule| {
+            let index = match rule.field.as_str() { "country" => 0, "province" => 1, "city" => 2, "isp" => 3, _ => return false };
+            let value = region.split('|').nth(index).unwrap_or_default();
+            !value.is_empty() && (value == rule.value) != rule.exclude
+        })
+    }
 }
 
 fn default_enabled() -> bool { true }
@@ -162,7 +191,7 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
         return Ok(Policies { default: if has_default_rules { Some(parse_value(value)?) } else { None }, routes: HashMap::new() });
     };
     if object.get("redis").is_none() { return Err("global redis is required for route rules".into()); }
-    let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes", "ip_source"]
+    let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes", "ip_source", "ip_groups"]
         .into_iter().filter_map(|key| object.get(key).cloned().map(|value| (key, value))).collect();
     let default = if has_default_rules { Some(parse_value(value)?) } else { None };
     let mut routes = HashMap::new();
@@ -204,6 +233,14 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
     }
     if cfg.ip_source != "from-remote-addr" && cfg.ip_source != "from-header-x-forwarded-for" {
         return Err("invalid IP source".into());
+    }
+    let mut group_ids = std::collections::HashSet::new();
+    for group in &cfg.ip_groups {
+        if group.id.trim().is_empty() || group.name.trim().is_empty() || !group_ids.insert(group.id.as_str()) ||
+            (group.cidrs.is_empty() && group.regions.is_empty()) || group.cidrs.iter().any(|cidr| !cidr.contains('/') || !ip_valid(cidr)) ||
+            group.regions.iter().any(|rule| !["country", "province", "city", "isp"].contains(&rule.field.as_str()) || rule.value.trim().is_empty()) {
+            return Err("invalid IP group".into());
+        }
     }
     let mut ids = std::collections::HashSet::new();
     for item in &cfg.rule_by_ip_items {
@@ -260,7 +297,7 @@ fn validate_rule(rule: &Rule) -> Result<(), String> {
     }
     for item in &rule.limit_keys {
         if item.key.is_empty() { return Err("rule value is empty".into()); }
-        if rule.limit_by_per_ip.is_some() && !ip_valid(&item.key) { return Err("invalid CIDR value".into()); }
+        if rule.limit_by_per_ip.is_some() && !item.key.strip_prefix("group:").map_or_else(|| ip_valid(&item.key), |id| !id.trim().is_empty()) { return Err("invalid CIDR or IP group".into()); }
         if item.key.starts_with("regexp:") {
             Regex::new(&item.key[7..]).map_err(|e| e.to_string())?;
         }
@@ -281,10 +318,10 @@ impl Rule {
         self.limit_by_per_ip.as_deref().map(|v| ("per_ip", v))
     }
 
-    pub fn match_value<'a>(&'a self, value: &str) -> Option<&'a LimitKey> {
+    pub fn match_value<'a>(&'a self, value: &str, groups: &[IpGroup]) -> Option<&'a LimitKey> {
         let (kind, _) = self.selector()?;
         self.limit_keys.iter().find(|item| match kind {
-            "per_ip" => ip_matches(&item.key, value),
+            "per_ip" => item.key.strip_prefix("group:").map_or_else(|| ip_matches(&item.key, value), |id| groups.iter().find(|group| group.id == id).is_some_and(|group| group.matches(value))),
             "per_header" | "per_param" | "per_cookie" | "per_consumer" =>
                 item.key == "*" || item.key.strip_prefix("regexp:")
                     .is_some_and(|pattern| item.regex.get_or_init(|| Regex::new(pattern).expect("validated regex")).is_match(value)),
@@ -315,7 +352,7 @@ fn ip_matches(cidr: &str, value: &str) -> bool {
 fn ip_valid(value: &str) -> bool {
     let (network, prefix) = value.split_once('/').unwrap_or((value, ""));
     let Ok(ip) = network.parse::<IpAddr>() else { return false };
-    if prefix.is_empty() { return true; }
+    if prefix.is_empty() { return !value.contains('/'); }
     let Ok(bits) = prefix.parse::<u32>() else { return false };
     bits <= if ip.is_ipv4() { 32 } else { 128 }
 }
@@ -330,8 +367,28 @@ mod tests {
         assert_eq!(cfg.ip_source, "from-remote-addr");
         assert_eq!(cfg.rule_by_service_items[0].selector(), Some(("per_ip", "")));
         assert_eq!(cfg.rule_by_ip_items[0].threshold.quota(), Some((2,1)));
-        assert!(cfg.rule_by_service_items[0].match_value("192.0.2.1").is_some());
-        assert!(cfg.rule_by_service_items[0].match_value("198.51.100.1").is_none());
+        assert!(cfg.rule_by_service_items[0].match_value("192.0.2.1", &cfg.ip_groups).is_some());
+        assert!(cfg.rule_by_service_items[0].match_value("198.51.100.1", &cfg.ip_groups).is_none());
+    }
+    #[test]
+    fn groups_match_cidr_then_region_and_inversion() {
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_source":"from-remote-addr","ip_groups":[{"id":"g1","name":"Australia","cidrs":["192.0.2.0/24"],"regions":[{"field":"country","value":"Australia"}]},{"id":"g2","name":"Outside Australia","regions":[{"field":"country","value":"Australia","exclude":true}]}],"list_items":[{"id":"10001","limit_by_per_ip":"","limit_keys":[{"key":"group:g1"}],"action":"block"},{"id":"10002","limit_by_per_ip":"","limit_keys":[{"key":"group:g2"}],"action":"allow"}]}"#;
+        let cfg = parse(raw).unwrap();
+        assert_eq!(cfg.ip_source, "from-remote-addr");
+        assert!(cfg.list_items[0].rule.match_value("192.0.2.1", &cfg.ip_groups).is_some());
+        assert!(cfg.list_items[0].rule.match_value("1.2.3.4", &cfg.ip_groups).is_some());
+        assert!(cfg.list_items[0].rule.match_value("2.2.21.1", &cfg.ip_groups).is_none());
+        assert!(cfg.list_items[1].rule.match_value("2.2.21.1", &cfg.ip_groups).is_some());
+        assert!(cfg.list_items[1].rule.match_value("1.2.3.4", &cfg.ip_groups).is_none());
+    }
+    #[test]
+    fn route_inherits_global_groups() {
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_source":"from-remote-addr","ip_groups":[{"id":"g1","name":"example","cidrs":["192.0.2.0/24"]}],"_rules_":[{"rule_name":"domain","_match_route_":["route-1"],"list_items":[{"id":"10001","limit_by_per_ip":"","limit_keys":[{"key":"group:g1"}],"action":"block"}]}]}"#;
+        let policies = parse_policies(raw).unwrap();
+        assert!(policies.default.is_none());
+        let route = &policies.routes["route-1"];
+        assert_eq!(route.ip_source, "from-remote-addr");
+        assert!(route.list_items[0].rule.match_value("192.0.2.1", &route.ip_groups).is_some());
     }
     #[test]
     fn zero_penalty_disables_punishment() {
@@ -344,17 +401,17 @@ mod tests {
     fn list_needs_no_rate_threshold_and_consumer_matches_upstream() {
         let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"list_items":[{"id":"10001","limit_by_consumer":"","limit_keys":[{"key":"customer-a"}],"action":"allow"}]}"#;
         let cfg = parse(raw).unwrap();
-        assert!(cfg.list_items[0].rule.match_value("customer-a").is_some());
-        assert!(cfg.list_items[0].rule.match_value("customer-b").is_none());
+        assert!(cfg.list_items[0].rule.match_value("customer-a", &cfg.ip_groups).is_some());
+        assert!(cfg.list_items[0].rule.match_value("customer-b", &cfg.ip_groups).is_none());
     }
     #[test]
     fn dynamic_regex_is_compiled_once_and_matches_literal_prefix() {
         let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_service_items":[{"id":"10001","limit_by_per_param":"q","limit_keys":[{"key":"regexp:^a\\.b.*","query_per_second":1}]}]}"#;
         let cfg = parse(raw).unwrap();
         let rule = &cfg.rule_by_service_items[0];
-        assert!(rule.match_value("a.bc").is_some());
+        assert!(rule.match_value("a.bc", &cfg.ip_groups).is_some());
         let first = rule.limit_keys[0].regex.get().unwrap() as *const Regex;
-        assert!(rule.match_value("aXbc").is_none());
+        assert!(rule.match_value("aXbc", &cfg.ip_groups).is_none());
         assert_eq!(first, rule.limit_keys[0].regex.get().unwrap() as *const Regex);
     }
     #[test]

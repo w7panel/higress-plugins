@@ -19,6 +19,7 @@
     </a-tabs>
     <a-alert v-if="error" type="error">{{ error }}</a-alert>
     <a-table :columns="columns" :data="rows" :loading="loading" row-key="key" :pagination="false" :scroll="{ x: 960 }">
+      <template #source="{ record }">{{ record.sourceIp || '—' }} <a-link v-if="pluginState.configScope === 'global' && record.sourceIp" @click="addIp = record.sourceIp">加入 IP 组</a-link></template>
       <template #request="{ record }">
         <div>{{ record.request }}</div>
         <small v-if="view === 'logs'">{{ record.method || '—' }} · {{ record.status || '—' }}</small>
@@ -28,13 +29,19 @@
         <a-tooltip :content="record.ruleDetail || '—'"><small class="rule-detail">{{ record.ruleDetail || '—' }}</small></a-tooltip>
       </template>
     </a-table>
+    <a-modal :visible="!!addIp" title="将源 IP 加入 IP 组" :footer="false" @cancel="addIp = ''">
+      <p>{{ addIp }}</p>
+      <a-select v-model="selectedGroup" placeholder="选择 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select>
+      <div class="modal-actions"><a-button @click="addIp = ''">取消</a-button><a-button type="primary" :loading="addingIp" @click="appendIp">确定</a-button></div>
+    </a-modal>
     <div class="pager"><a-button :disabled="page <= 1 || loading" @click="changePage(-1)">上一页</a-button><span>第 {{ page }} 页</span><a-button :disabled="!hasMore || loading" @click="changePage(1)">下一页</a-button></div>
     </template>
   </section>
 </template>
 
 <script>
-import { getPluginProps, pluginState } from '@/utils/plugin-config'
+import { clone, getPluginProps, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { buildMatch } from '@/utils/service-match.mjs'
 import { openTrafficInstall, trafficInstalled } from '@/utils/traffic-metrics.mjs'
 import { IconSearch } from '@arco-design/web-vue/es/icon'
 
@@ -44,12 +51,12 @@ const displayTime = value => value && !Number.isNaN(new Date(value).getTime()) ?
 const actionNames = { block: '禁止访问', challenge: '人机验证', observe: '观察放行' }
 const columns = {
   events: [
-    { title: '源 IP', dataIndex: 'sourceIp', width: 130 }, { title: '请求信息', slotName: 'request' },
+    { title: '源 IP', slotName: 'source', width: 190 }, { title: '请求信息', slotName: 'request' },
     { title: '攻击次数', dataIndex: 'attacks' }, { title: '持续时间', dataIndex: 'duration' },
     { title: '执行动作', dataIndex: 'action', width: 110 }, { title: '开始时间', dataIndex: 'startTime', width: 175 },
   ],
   logs: [
-    { title: '源 IP', dataIndex: 'sourceIp', width: 130 },
+    { title: '源 IP', slotName: 'source', width: 190 },
     { title: '请求信息', slotName: 'request', width: 260 }, { title: '触发规则', slotName: 'rule', width: 260 },
     { title: '执行动作', dataIndex: 'action', width: 110 }, { title: '时间', dataIndex: 'time', width: 175 },
   ],
@@ -59,11 +66,29 @@ export default {
   components: { IconSearch },
   data() {
     const start = startOfToday(); const end = new Date(start); end.setDate(end.getDate() + 1)
-    return { pluginState, view: 'events', domain: '', sourceIp: '', keyword: '', range: [dateTime(start), dateTime(end)], page: 1, rows: [], hasMore: false, loading: false, error: '', checkingMetrics: false, hasMetrics: false, metricsError: '' }
+    return { pluginState, view: 'events', domain: '', sourceIp: '', keyword: '', range: [dateTime(start), dateTime(end)], page: 1, rows: [], hasMore: false, loading: false, error: '', checkingMetrics: false, hasMetrics: false, metricsError: '', addIp: '', selectedGroup: '', addingIp: false }
   },
-  computed: { columns() { return columns[this.view] } },
+  computed: { columns() { return columns[this.view] }, ipGroups },
   mounted() { this.load() },
   methods: {
+    async appendIp() {
+      const group = this.ipGroups.find(item => item.id === this.selectedGroup)
+      if (!group) return this.$message.error('请选择 IP 组')
+      const ip = this.addIp.trim()
+      try { buildMatch('ip', 'exact', ip, false) } catch { return this.$message.error('源 IP 无效') }
+      const cidr = `${ip}/${ip.includes(':') ? 128 : 32}`
+      if ((group.cidrs || []).includes(cidr)) return this.$message.warning('此 IP 已在该组中')
+      const groups = clone(this.ipGroups)
+      const selected = groups.find(item => item.id === group.id)
+      selected.cidrs = [...(selected.cidrs || []), cidr]
+      this.addingIp = true
+      try {
+        await persistPluginConfig({ ...clone(pluginState.config), ip_groups: groups }, ['ip_groups'])
+        this.addIp = ''; this.selectedGroup = ''
+        this.$message.success('已加入 IP 组')
+      } catch (error) { this.$message.error(error.message || '加入失败') }
+      finally { this.addingIp = false }
+    },
     search() { this.page = 1; this.load() },
     changePage(delta) { this.page += delta; this.load() },
     async installTraffic() { try { await openTrafficInstall(getPluginProps()) } catch (error) { this.$message.error(error.message) } },
@@ -106,4 +131,4 @@ export default {
 }
 </script>
 
-<style scoped>.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}.metrics-empty{display:flex;align-items:center;justify-content:center;min-height:360px}small{color:#86909c}.rule-detail{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style>
+<style scoped>.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}.metrics-empty{display:flex;align-items:center;justify-content:center;min-height:360px}small{color:#86909c}.rule-detail{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.modal-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:20px}</style>
