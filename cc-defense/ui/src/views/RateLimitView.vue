@@ -9,7 +9,7 @@
         </a-popconfirm>
       </div></div>
       <div class="setting-row"><strong>防护模式</strong><a-radio-group class="choice-cards" v-model="mode" :disabled="followingGlobal || !enabled" @change="save">
-        <a-radio value="block">拦截模式<small>触发规则后执行动作</small></a-radio><a-radio value="observe">观察模式<small>只记录日志，所有请求放行</small></a-radio>
+        <a-radio value="block">拦截模式<small>触发规则后执行动作</small></a-radio><a-radio value="observe">观察模式<small>放行请求并记录日志</small></a-radio>
       </a-radio-group></div>
     </section>
       <a-alert :type="!enabled ? 'warning' : mode === 'observe' ? 'info' : 'success'">
@@ -21,7 +21,7 @@
         <a-table :columns="basicColumns" :data="ipItems" row-key="id" :pagination="false">
           <template #id="{ record }">{{ record.value ? record.id : '' }}</template>
           <template #description="{ record }">{{ ipText(record) }}</template>
-          <template #state="{ record }"><a-switch v-model="record.enabled" :disabled="!record.value" @change="save" /></template>
+          <template #state="{ record }"><a-switch v-model="record.enabled" :disabled="!record.value" @change="record.configured = true; save()" /></template>
           <template #operation="{ record }"><a-link @click="openIp(record)">编辑</a-link></template>
         </a-table>
       </section>
@@ -72,10 +72,10 @@
         <a-form-item v-if="draft.target !== 'service'" label="限流阈值"><div class="inline">
           <a-select v-model="draft.kind"><a-option v-for="option in availableKinds" :key="option.value" :value="option.value">{{ option.label }}</a-option></a-select>
           <a-select v-model="draft.window"><a-option v-for="option in windows" :key="option.value" :value="option.value">{{ option.label }}</a-option></a-select>
-          <div class="number-unit"><a-input-number v-model="draft.value" :min="1" /><span>次</span></div>
+          <a-input-number v-model="draft.value" :min="1" hide-button><template #suffix>次</template></a-input-number>
         </div></a-form-item>
         <template v-if="draft.target === 'ip' || draft.target === 'service' || draft.target === 'new-service'">
-          <a-form-item label="惩罚时间"><div class="number-unit"><a-input-number v-model="draft.penalty_seconds" :min="0" /><span>秒</span></div></a-form-item>
+          <a-form-item label="惩罚时间"><a-input-number v-model="draft.penalty_seconds" :min="0" hide-button><template #suffix>秒</template></a-input-number></a-form-item>
           <a-form-item label="执行动作"><a-select v-model="draft.action"><a-option value="block">禁止访问</a-option><a-option value="challenge">人机验证</a-option></a-select></a-form-item>
         </template>
         <div class="actions"><a-button @click="draft = null">取消</a-button><a-button type="primary" @click="confirmDraft">确定</a-button></div>
@@ -121,9 +121,9 @@ export default {
   components: { IconPlus },
   data() {
     const config = clone(pluginState.config)
-    const ipItems = [basic('10001', 'query_per_second', 10, 600), basic('10002', 'intercept_per_minute', 10, 1800), basic('10003', 'error_per_second', 0, 0)]
+    const ipItems = [basic('10001', 'query_per_second', 10, 600), basic('10002', 'intercept_per_minute', 10, 1800), basic('', 'error_per_second', 0, 0)]
     ;(config.rule_by_ip_items || []).forEach((item, index) => {
-      if (index < 3) ipItems[index] = { ...ipItems[index], ...threshold(item), ...item, id: item.id || ipItems[index].id }
+      if (index < 3) ipItems[index] = { ...ipItems[index], ...threshold(item), ...item, id: item.id || ipItems[index].id, configured: true }
     })
     const serviceItems = (config.rule_by_service_items || []).map(item => {
       const type = selector(item)
@@ -133,7 +133,8 @@ export default {
         limit_keys: (item.limit_keys || []).map(key => { const match = readMatch(type, key.key); return { key: key.key, matchMode: match.mode, matchValue: match.value, all: match.all, ...threshold(key) } }) }
     })
     serviceItems.forEach(item => { if (!item.id) item.id = ruleId([...ipItems, ...serviceItems.filter(other => other.id)]) })
-    return { enabled: pluginState.enabled, followingGlobal: false, mode: config.protection_mode || 'block',
+    const followingGlobal = pluginState.configScope === 'rule' && !config.rule_by_ip_items?.length && !config.rule_by_service_items?.length && !config.list_items?.length
+    return { enabled: followingGlobal ? pluginState.sharedEnabled : pluginState.enabled, followingGlobal, mode: followingGlobal ? pluginState.sharedProtectionMode : config.protection_mode || 'block',
       ipItems, serviceItems, draft: null, saving: false, pendingSave: false, saveError: '', basicColumns, serviceColumns, selectorOptions: selectorOptions.filter(item => !item.value.includes('consumer')), kindOptions, windows }
   },
   computed: {
@@ -146,7 +147,7 @@ export default {
     availableKinds() { return this.draft?.target === 'ip' ? kindOptions : kindOptions.slice(0, 1) },
   },
   methods: {
-    ipText(item) { return item.value ? `某 IP ${periods.find(p => p.value === item.period)?.label}达到 ${item.value}，${item.penalty_seconds} 秒内${item.action === 'challenge' ? '人机验证' : '禁止访问'}` : '未设置' },
+    ipText(item) { return item.value ? `某 IP ${periods.find(p => p.value === item.period)?.label}达到 ${item.value}，${item.penalty_seconds} 秒内${item.action === 'challenge' ? '人机验证' : '禁止访问'}` : `某 IP ${periods.find(p => p.value === item.period)?.label}：未设置` },
     serviceText(rule) { return `${selectorOptions.find(item => item.value === rule.selector)?.label || rule.selector} [${rule.selector === 'limit_by_per_ip' ? this.clientIpSource : rule.name || 'Consumer'}]，触发后 ${rule.penalty_seconds} 秒内${rule.action === 'challenge' ? '人机验证' : '禁止访问'}` },
     childText(child) { return `${child.all ? '全量匹配' : `值为 ${child.matchMode === 'group' ? this.ipGroups.find(group => group.id === child.matchValue)?.name || '已删除的 IP 组' : child.matchValue}`} 时，${periods.find(item => item.value === child.period)?.label}达到 ${child.value}` },
     openIp(item) { this.draft = withPeriod({ ...item, penalty_seconds: item.value ? item.penalty_seconds : 300, target: 'ip' }) },
@@ -168,7 +169,11 @@ export default {
           d.selector = match.selector; d.key = match.key
         } catch (error) { return this.$message.error(error.message) }
       }
-      if (d.target === 'ip') Object.assign(this.ipItems.find(item => item.id === d.id), d)
+      if (d.target === 'ip') {
+        const item = this.ipItems.find(item => item.id === d.id)
+        if (!d.id) d.id = ruleId([...this.ipItems, ...this.serviceItems, ...(pluginState.config.list_items || [])])
+        Object.assign(item, d, { configured: true })
+      }
       if (d.target === 'service') {
         if (this.serviceItems.some(item => item.id !== d.id && item.selector === d.selector && item.name === d.name)) return this.$message.error('相同类型和名称的规则已存在')
         Object.assign(this.serviceItems.find(item => item.id === d.id), { selector: d.selector, name: d.name, action: d.action, penalty_seconds: Number(d.penalty_seconds) })
@@ -212,7 +217,12 @@ export default {
         delete config.rule_by_ip_items; delete config.rule_by_service_items; delete config.list_items; delete config.protection_mode
       } else {
         config.protection_mode = this.mode
-        config.rule_by_ip_items = this.ipItems.filter(item => item.value > 0).map(item => ({
+        const otherIds = new Set([...this.serviceItems, ...(config.list_items || [])].map(item => item.id))
+        for (const item of this.ipItems.filter(item => item.configured && item.value > 0)) {
+          if (otherIds.has(item.id)) item.id = ruleId([...this.ipItems, ...this.serviceItems, ...(config.list_items || [])])
+          otherIds.add(item.id)
+        }
+        config.rule_by_ip_items = this.ipItems.filter(item => item.configured && item.value > 0).map(item => ({
           id: item.id, enabled: item.enabled, [item.period]: Number(item.value),
           penalty_seconds: Number(item.penalty_seconds), action: item.action }))
         config.rule_by_service_items = this.serviceItems.map(rule => ({
@@ -240,6 +250,6 @@ h3{margin:0 0 16px;font-size:16px}h3 small{font-weight:400;color:#86909c;margin-
 .row,.actions,.inline{display:flex;align-items:center;gap:16px}.row{margin-bottom:16px}.row strong{min-width:90px}
 .heading{justify-content:space-between}.heading h3{margin:0}.actions{justify-content:flex-end;margin-top:16px}
 .rule-section :deep(.arco-link + .arco-link){margin-left:12px}.rule-section :deep(.arco-table-td .arco-switch){margin-left:auto}
-.inline>*{flex:1;min-width:0}.number-unit{display:flex;align-items:stretch}.number-unit :deep(.arco-input-number){flex:1;min-width:0}.number-unit span{display:flex;align-items:center;padding:0 12px;border:1px solid #c9cdd4;border-left:0;border-radius:0 4px 4px 0;background:#f7f8fa;color:#4e5969}.disabled{pointer-events:none;opacity:.55}
+.inline>*{flex:1;min-width:0}.disabled{pointer-events:none;opacity:.55}
 @media(max-width:640px){.setting-row{grid-template-columns:1fr;gap:8px}.inline{flex-wrap:wrap}.inline>*{flex-basis:45%}}
 </style>

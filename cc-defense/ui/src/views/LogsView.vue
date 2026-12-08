@@ -19,7 +19,7 @@
     </a-tabs>
     <a-alert v-if="error" type="error">{{ error }}</a-alert>
     <a-table :columns="columns" :data="rows" :loading="loading" row-key="key" :pagination="false" :scroll="{ x: 960 }">
-      <template #source="{ record }">{{ record.sourceIp || '—' }} <a-link v-if="pluginState.configScope === 'global' && record.sourceIp" @click="addIp = record.sourceIp">加入 IP 组</a-link></template>
+      <template #source="{ record }">{{ record.sourceIp || '—' }} <a-link v-if="editableGroups.length && record.sourceIp" @click="addIp = record.sourceIp">加入 IP 组</a-link></template>
       <template #request="{ record }">
         <div>{{ record.request }}</div>
         <small v-if="view === 'logs'">{{ record.method || '—' }} · {{ record.status || '—' }}</small>
@@ -31,7 +31,7 @@
     </a-table>
     <a-modal :visible="!!addIp" title="将源 IP 加入 IP 组" :footer="false" @cancel="addIp = ''">
       <p>{{ addIp }}</p>
-      <a-select v-model="selectedGroup" placeholder="选择 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select>
+      <a-select v-model="selectedGroup" placeholder="选择 IP 组"><a-option v-for="group in editableGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select>
       <div class="modal-actions"><a-button @click="addIp = ''">取消</a-button><a-button type="primary" :loading="addingIp" @click="appendIp">确定</a-button></div>
     </a-modal>
     <div class="pager"><a-button :disabled="page <= 1 || loading" @click="changePage(-1)">上一页</a-button><span>第 {{ page }} 页</span><a-button :disabled="!hasMore || loading" @click="changePage(1)">下一页</a-button></div>
@@ -40,7 +40,7 @@
 </template>
 
 <script>
-import { clone, getPluginProps, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { clone, getPluginProps, persistPluginConfig, pluginState } from '@/utils/plugin-config'
 import { buildMatch } from '@/utils/service-match.mjs'
 import { openTrafficInstall, trafficInstalled } from '@/utils/traffic-metrics.mjs'
 import { IconSearch } from '@arco-design/web-vue/es/icon'
@@ -68,17 +68,17 @@ export default {
     const start = startOfToday(); const end = new Date(start); end.setDate(end.getDate() + 1)
     return { pluginState, view: 'events', domain: '', sourceIp: '', keyword: '', range: [dateTime(start), dateTime(end)], page: 1, rows: [], hasMore: false, loading: false, error: '', checkingMetrics: false, hasMetrics: false, metricsError: '', addIp: '', selectedGroup: '', addingIp: false }
   },
-  computed: { columns() { return columns[this.view] }, ipGroups },
+  computed: { columns() { return columns[this.view] }, editableGroups() { return pluginState.config.ip_groups || [] } },
   mounted() { this.load() },
   methods: {
     async appendIp() {
-      const group = this.ipGroups.find(item => item.id === this.selectedGroup)
+      const group = this.editableGroups.find(item => item.id === this.selectedGroup)
       if (!group) return this.$message.error('请选择 IP 组')
       const ip = this.addIp.trim()
       try { buildMatch('ip', 'exact', ip, false) } catch { return this.$message.error('源 IP 无效') }
       const cidr = `${ip}/${ip.includes(':') ? 128 : 32}`
       if ((group.cidrs || []).includes(cidr)) return this.$message.warning('此 IP 已在该组中')
-      const groups = clone(this.ipGroups)
+      const groups = clone(this.editableGroups)
       const selected = groups.find(item => item.id === group.id)
       selected.cidrs = [...(selected.cidrs || []), cidr]
       this.addingIp = true

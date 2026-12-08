@@ -191,8 +191,9 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
         return Ok(Policies { default: if has_default_rules { Some(parse_value(value)?) } else { None }, routes: HashMap::new() });
     };
     if object.get("redis").is_none() { return Err("global redis is required for route rules".into()); }
-    let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes", "ip_source", "ip_groups"]
+    let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes", "ip_source"]
         .into_iter().filter_map(|key| object.get(key).cloned().map(|value| (key, value))).collect();
+    let global_groups = object.get("ip_groups").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
     let default = if has_default_rules { Some(parse_value(value)?) } else { None };
     let mut routes = HashMap::new();
     for mut rule in rules.as_array().ok_or("_rules_ must be an array")?.iter().cloned() {
@@ -202,6 +203,9 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
         item.remove("ip_source");
         item.remove("error_status_codes");
         for (key, value) in &shared { item.insert((*key).to_owned(), value.clone()); }
+        let mut groups = global_groups.clone();
+        groups.extend(item.remove("ip_groups").and_then(|value| value.as_array().cloned()).unwrap_or_default());
+        item.insert("ip_groups".to_owned(), serde_json::Value::Array(groups));
         let config = parse_value(rule)?;
         for name in names.as_array().ok_or("_match_route_ must be an array")? {
             let name = name.as_str().ok_or("route name must be a string")?;
@@ -383,12 +387,13 @@ mod tests {
     }
     #[test]
     fn route_inherits_global_groups() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_source":"from-remote-addr","ip_groups":[{"id":"g1","name":"example","cidrs":["192.0.2.0/24"]}],"_rules_":[{"rule_name":"domain","_match_route_":["route-1"],"list_items":[{"id":"10001","limit_by_per_ip":"","limit_keys":[{"key":"group:g1"}],"action":"block"}]}]}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_source":"from-remote-addr","ip_groups":[{"id":"g1","name":"example","cidrs":["192.0.2.0/24"]}],"_rules_":[{"rule_name":"domain","_match_route_":["route-1"],"ip_groups":[{"id":"g2","name":"local","cidrs":["198.51.100.0/24"]}],"list_items":[{"id":"10001","limit_by_per_ip":"","limit_keys":[{"key":"group:g1"}],"action":"block"},{"id":"10002","limit_by_per_ip":"","limit_keys":[{"key":"group:g2"}],"action":"block"}]}]}"#;
         let policies = parse_policies(raw).unwrap();
         assert!(policies.default.is_none());
         let route = &policies.routes["route-1"];
         assert_eq!(route.ip_source, "from-remote-addr");
         assert!(route.list_items[0].rule.match_value("192.0.2.1", &route.ip_groups).is_some());
+        assert!(route.list_items[1].rule.match_value("198.51.100.1", &route.ip_groups).is_some());
     }
     #[test]
     fn zero_penalty_disables_punishment() {

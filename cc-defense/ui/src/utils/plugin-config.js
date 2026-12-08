@@ -13,6 +13,8 @@ export const pluginState = reactive({
   sharedChallengeConfigured: false,
   sharedIpSource: 'from-header-x-forwarded-for',
   sharedIpGroups: [],
+  sharedEnabled: true,
+  sharedProtectionMode: 'block',
 })
 
 export function clone(value) {
@@ -60,10 +62,12 @@ export function loadPluginState() {
   pluginState.sharedChallengeConfigured = props.sharedChallengeConfigured ?? Boolean(props.globalPluginConfig?.challenge?.secret)
   pluginState.sharedIpSource = props.globalPluginConfig?.ip_source || 'from-header-x-forwarded-for'
   pluginState.sharedIpGroups = props.globalPluginConfig?.ip_groups || []
+  pluginState.sharedEnabled = props.globalPluginEnabled ?? true
+  pluginState.sharedProtectionMode = props.globalPluginConfig?.protection_mode || 'block'
 }
 
 export const clientIpSource = () => pluginState.configScope === 'rule' ? pluginState.sharedIpSource : pluginState.config.ip_source || 'from-header-x-forwarded-for'
-export const ipGroups = () => pluginState.configScope === 'rule' ? pluginState.sharedIpGroups : pluginState.config.ip_groups || []
+export const ipGroups = () => pluginState.configScope === 'rule' ? [...pluginState.sharedIpGroups, ...(pluginState.config.ip_groups || [])] : pluginState.config.ip_groups || []
 
 let saveQueue = Promise.resolve()
 
@@ -89,7 +93,6 @@ export function persistPluginConfig(config, keys) {
   delete saved.show_limit_quota_header
   saved.rule_by_ip_items?.forEach(item => { delete item.ip_source })
   if (scope === 'rule') {
-    delete saved.ip_groups
     delete saved.redis
     delete saved.challenge
     delete saved.failure_mode
@@ -97,8 +100,13 @@ export function persistPluginConfig(config, keys) {
     delete saved.ip_source
   }
   const hasRules = Boolean(saved.rule_by_ip_items?.length || saved.rule_by_service_items?.length || saved.list_items?.length)
-  const enabled = scope === 'rule' ? hasRules && requestedEnabled : requestedEnabled
-  await Promise.resolve(savePluginConfig(saved, enabled))
+  const hadRules = Boolean(pluginState.config.rule_by_ip_items?.length || pluginState.config.rule_by_service_items?.length || pluginState.config.list_items?.length)
+  const enabled = scope === 'rule' ? hasRules && (requestedEnabled || !hadRules) : requestedEnabled
+  try { await Promise.resolve(savePluginConfig(saved, enabled)) }
+  catch (error) {
+    if (!/409|has been modified/i.test(error?.message || '') && error?.response?.status !== 409) throw error
+    await Promise.resolve(savePluginConfig(saved, enabled))
+  }
   pluginState.enabled = enabled
   pluginState.config = saved
   return pluginState.config

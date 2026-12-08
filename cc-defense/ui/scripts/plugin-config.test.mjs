@@ -25,7 +25,7 @@ test('concurrent section saves keep both changes in order', async () => {
   assert.equal(saved[1].list_items[0].id, '10002')
 })
 
-test('domain rules read global IP groups without saving a local copy', async () => {
+test('domain rules combine global and local IP groups', async () => {
   let saved
   globalThis.window = { $wujie: { props: {
     configScope: 'rule',
@@ -34,7 +34,29 @@ test('domain rules read global IP groups without saving a local copy', async () 
     savePluginConfig: async config => { saved = config },
   } } }
   loadPluginState()
-  assert.equal(ipGroups()[0].id, 'g1')
-  await persistPluginConfig({ list_items: [] }, ['list_items'])
-  assert.equal(saved.ip_groups, undefined)
+  assert.deepEqual(ipGroups().map(group => group.id), ['g1', 'local'])
+  await persistPluginConfig({ ip_groups: [{ id: 'local', name: 'own' }] }, ['ip_groups'])
+  assert.equal(saved.ip_groups[0].name, 'own')
+})
+
+test('retries a resource version conflict once', async () => {
+  let calls = 0
+  globalThis.window = { $wujie: { props: { savePluginConfig: async () => {
+    calls += 1
+    if (calls === 1) throw new Error('the object has been modified')
+  } } } }
+  pluginState.configScope = 'global'
+  pluginState.config = {}
+  await persistPluginConfig({ protection_mode: 'observe' }, ['protection_mode'])
+  assert.equal(calls, 2)
+})
+
+test('first domain rule activates the domain policy', async () => {
+  let enabled
+  globalThis.window = { $wujie: { props: { savePluginConfig: async (_config, value) => { enabled = value } } } }
+  pluginState.configScope = 'rule'
+  pluginState.enabled = false
+  pluginState.config = { ip_groups: [{ id: 'g1', name: 'own' }] }
+  await persistPluginConfig({ list_items: [{ id: '10001' }] }, ['list_items'])
+  assert.equal(enabled, true)
 })

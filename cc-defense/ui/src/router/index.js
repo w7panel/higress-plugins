@@ -29,7 +29,7 @@ const router = createRouter({
       path: '/ip-groups',
       name: 'ip-groups',
       component: IpGroupsView,
-      meta: { title: 'IP 组' },
+      meta: { title: 'IP 组管理' },
     },
     {
       path: '/challenge',
