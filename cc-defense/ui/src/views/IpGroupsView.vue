@@ -13,7 +13,7 @@
         <a-form-item label="附加地址（多条按或匹配）">
           <div class="regions">
             <div v-for="(region, index) in draft.regions" :key="index" class="region-row">
-              <a-select v-model="region.field"><a-option value="country">国家</a-option><a-option value="province">省份</a-option><a-option value="city">城市</a-option><a-option value="isp">运营商</a-option></a-select>
+              <a-select popup-container=".arco-modal" v-model="region.field"><a-option value="country">国家</a-option><a-option value="province">省份</a-option><a-option value="city">城市</a-option><a-option value="isp">运营商</a-option></a-select>
               <a-input v-model="region.value" placeholder="输入 ip2region 中的名称" />
               <a-checkbox v-model="region.exclude">反选</a-checkbox>
               <a-link status="danger" @click="draft.regions.splice(index, 1)">删除</a-link>

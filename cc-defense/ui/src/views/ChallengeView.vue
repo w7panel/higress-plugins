@@ -3,7 +3,7 @@
     <a-alert v-if="pluginState.configScope !== 'global'" type="info">验证等级由管理员在全局配置中设置。</a-alert>
     <template v-else>
       <a-form layout="vertical">
-        <a-form-item label="验证等级"><a-select v-model="level"><a-option value="basic">无交互验证</a-option><a-option value="click">点击验证</a-option><a-option value="slider">滑动验证</a-option></a-select></a-form-item>
+        <a-form-item label="验证等级"><a-select popup-container="#app" v-model="level"><a-option value="basic">无交互验证</a-option><a-option value="click">点击验证</a-option><a-option value="slider">滑动验证</a-option></a-select></a-form-item>
         <a-form-item label="通过后有效期（秒）"><a-input-number v-model="ttlSeconds" :min="1" :max="2592000" /></a-form-item>
         <a-form-item label="共享密钥">{{ hasSecret ? '已配置，保存时保留' : '首次保存时自动生成' }}</a-form-item>
       </a-form>

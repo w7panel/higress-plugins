@@ -34,12 +34,12 @@
     <div class="settings-section">
       <h2>系统配置 · 防护统计</h2>
       <a-form :model="form" layout="vertical" class="settings-form">
-        <a-form-item label="Redis 故障时"><a-select v-model="form.failure_mode"><a-option value="fail_open">放行请求</a-option><a-option value="fail_closed">拒绝请求</a-option></a-select></a-form-item>
+        <a-form-item label="Redis 故障时"><a-select popup-container="#app" v-model="form.failure_mode"><a-option value="fail_open">放行请求</a-option><a-option value="fail_closed">拒绝请求</a-option></a-select></a-form-item>
         <a-form-item label="错误页状态码">
           <a-input v-model="form.error_status_codes" placeholder="403,404" />
           <template #extra>多个状态码用英文逗号分隔；用于按错误页次数限流。</template>
         </a-form-item>
-        <a-form-item label="客户端 IP 来源"><a-select v-model="form.ip_source"><a-option value="from-header-x-forwarded-for">from-header-x-forwarded-for</a-option><a-option value="from-remote-addr">from-remote-addr</a-option></a-select></a-form-item>
+        <a-form-item label="客户端 IP 来源"><a-select popup-container="#app" v-model="form.ip_source"><a-option value="from-header-x-forwarded-for">from-header-x-forwarded-for</a-option><a-option value="from-remote-addr">from-remote-addr</a-option></a-select></a-form-item>
       </a-form>
     </div>
     </template>

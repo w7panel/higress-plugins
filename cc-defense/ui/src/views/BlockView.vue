@@ -14,7 +14,7 @@
       <template v-if="draft">
       <a-form layout="vertical">
         <a-form-item label="匹配条件">
-          <a-select v-model="draft.type" @change="draft.name = ''; draft.value = ''; draft.group = false">
+          <a-select popup-container=".arco-modal" v-model="draft.type" @change="draft.name = ''; draft.value = ''; draft.group = false">
             <a-option value="limit_by_header">请求 Header</a-option>
             <a-option value="limit_by_param">请求 URL 参数</a-option>
             <a-option value="limit_by_cookie">请求 Cookie</a-option>
@@ -28,10 +28,10 @@
         </a-form-item>
         <a-form-item v-if="draft.type === 'limit_by_per_ip'" label="IP 匹配方式"><a-radio-group v-model="draft.group"><a-radio :value="false">IP 或 CIDR</a-radio><a-radio :value="true">IP 组</a-radio></a-radio-group></a-form-item>
         <a-form-item label="匹配值">
-          <a-select v-if="draft.type === 'limit_by_per_ip' && draft.group" v-model="draft.value" placeholder="选择 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="`group:${group.id}`">{{ group.name }}</a-option></a-select>
+          <a-select popup-container=".arco-modal" v-if="draft.type === 'limit_by_per_ip' && draft.group" v-model="draft.value" placeholder="选择 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="`group:${group.id}`">{{ group.name }}</a-option></a-select>
           <a-input v-else v-model="draft.value" :placeholder="draft.type === 'limit_by_per_ip' ? 'IP 或 CIDR' : '需要匹配的值'" />
         </a-form-item>
-        <a-form-item label="处理动作"><a-select v-model="draft.action"><a-option value="allow">白名单 · 放行</a-option><a-option value="block">黑名单 · 禁止访问</a-option><a-option value="challenge">黑名单 · 人机验证</a-option></a-select></a-form-item>
+        <a-form-item label="处理动作"><a-select popup-container=".arco-modal" v-model="draft.action"><a-option value="allow">白名单 · 放行</a-option><a-option value="block">黑名单 · 禁止访问</a-option><a-option value="challenge">黑名单 · 人机验证</a-option></a-select></a-form-item>
       </a-form>
       <div class="row"><a-button @click="draft = null">取消</a-button><a-button type="primary" @click="confirmDraft">确定</a-button></div>
       </template>

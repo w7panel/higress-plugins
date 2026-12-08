@@ -49,7 +49,7 @@
     <a-modal :visible="!!draft" :title="draftTitle" :footer="false" :mask-closable="false" width="620px" @cancel="draft = null">
       <a-form v-if="draft" layout="vertical">
         <template v-if="draft.target === 'service' || draft.target === 'new-service'">
-          <a-form-item label="匹配类型"><a-select v-model="draft.matchType" :disabled="draft.target === 'service'" @change="draft.name = ''; draft.matchMode = 'exact'">
+          <a-form-item label="匹配类型"><a-select popup-container=".arco-modal" v-model="draft.matchType" :disabled="draft.target === 'service'" @change="draft.name = ''; draft.matchMode = 'exact'">
             <a-option v-if="draft.matchType === 'consumer'" value="consumer" disabled>Consumer（已有规则）</a-option>
             <a-option value="header">请求 Header</a-option><a-option value="param">请求 URL 参数</a-option><a-option value="cookie">请求 Cookie</a-option><a-option value="ip">请求源 IP</a-option>
           </a-select></a-form-item>
@@ -61,22 +61,22 @@
         <a-form-item v-if="draft.target === 'child' || draft.target === 'new-child' || draft.target === 'new-service'">
           <template #label>匹配值 <a-checkbox v-model="draft.all" :disabled="draft.matchType === 'consumer'">全量匹配</a-checkbox></template>
           <div class="inline">
-            <a-select v-if="draft.matchType !== 'consumer'" v-model="draft.matchMode" :disabled="draft.all">
+            <a-select popup-container=".arco-modal" v-if="draft.matchType !== 'consumer'" v-model="draft.matchMode" :disabled="draft.all">
               <template v-if="draft.matchType === 'ip'"><a-option value="exact">精准 IP 匹配</a-option><a-option value="range">IP 段匹配</a-option><a-option value="group">IP 组</a-option></template>
               <template v-else><a-option value="exact">精准匹配</a-option><a-option value="prefix">前缀匹配</a-option><a-option value="regex">正则匹配</a-option></template>
             </a-select>
-            <a-select v-if="draft.matchType === 'ip' && draft.matchMode === 'group'" v-model="draft.matchValue" :disabled="draft.all" placeholder="选择 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select>
+            <a-select popup-container=".arco-modal" v-if="draft.matchType === 'ip' && draft.matchMode === 'group'" v-model="draft.matchValue" :disabled="draft.all" placeholder="选择 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select>
             <a-input v-else v-model="draft.matchValue" :disabled="draft.all" :placeholder="draft.matchType === 'ip' ? 'IP 或 CIDR' : '匹配值'" />
           </div>
         </a-form-item>
         <a-form-item v-if="draft.target !== 'service'" label="限流阈值"><div class="inline">
-          <a-select v-model="draft.kind"><a-option v-for="option in availableKinds" :key="option.value" :value="option.value">{{ option.label }}</a-option></a-select>
-          <a-select v-model="draft.window"><a-option v-for="option in windows" :key="option.value" :value="option.value">{{ option.label }}</a-option></a-select>
+          <a-select popup-container=".arco-modal" v-model="draft.kind"><a-option v-for="option in availableKinds" :key="option.value" :value="option.value">{{ option.label }}</a-option></a-select>
+          <a-select popup-container=".arco-modal" v-model="draft.window"><a-option v-for="option in windows" :key="option.value" :value="option.value">{{ option.label }}</a-option></a-select>
           <a-input-number v-model="draft.value" :min="1" hide-button><template #suffix>次</template></a-input-number>
         </div></a-form-item>
         <template v-if="draft.target === 'ip' || draft.target === 'service' || draft.target === 'new-service'">
           <a-form-item label="惩罚时间"><a-input-number v-model="draft.penalty_seconds" :min="0" hide-button><template #suffix>秒</template></a-input-number></a-form-item>
-          <a-form-item label="执行动作"><a-select v-model="draft.action"><a-option value="block">禁止访问</a-option><a-option value="challenge">人机验证</a-option></a-select></a-form-item>
+          <a-form-item label="执行动作"><a-select popup-container=".arco-modal" v-model="draft.action"><a-option value="block">禁止访问</a-option><a-option value="challenge">人机验证</a-option></a-select></a-form-item>
         </template>
         <div class="actions"><a-button @click="draft = null">取消</a-button><a-button type="primary" @click="confirmDraft">确定</a-button></div>
       </a-form>

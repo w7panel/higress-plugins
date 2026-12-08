@@ -31,7 +31,7 @@
     </a-table>
     <a-modal :visible="!!addIp" title="将源 IP 加入 IP 组" :footer="false" @cancel="addIp = ''">
       <p>{{ addIp }}</p>
-      <a-select v-model="selectedGroup" placeholder="选择 IP 组"><a-option v-for="group in editableGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select>
+      <a-select popup-container=".arco-modal" v-model="selectedGroup" placeholder="选择 IP 组"><a-option v-for="group in editableGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select>
       <div class="modal-actions"><a-button @click="addIp = ''">取消</a-button><a-button type="primary" :loading="addingIp" @click="appendIp">确定</a-button></div>
     </a-modal>
     <div class="pager"><a-button :disabled="page <= 1 || loading" @click="changePage(-1)">上一页</a-button><span>第 {{ page }} 页</span><a-button :disabled="!hasMore || loading" @click="changePage(1)">下一页</a-button></div>
