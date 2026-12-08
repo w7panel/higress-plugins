@@ -19,7 +19,7 @@
       <section class="rule-section">
         <h3>基础防护 <small>按 IP 限流，只能编辑和开关</small></h3>
         <a-table :columns="basicColumns" :data="ipItems" row-key="id" :pagination="false">
-          <template #id="{ record }">{{ record.value ? record.id : '' }}</template>
+          <template #id="{ record }">{{ record.id || '—' }}</template>
           <template #description="{ record }">{{ ipText(record) }}</template>
           <template #state="{ record }"><a-switch v-model="record.enabled" :disabled="!record.value" @change="record.configured = true; save()" /></template>
           <template #operation="{ record }"><a-link @click="openIp(record)">编辑</a-link></template>
@@ -147,7 +147,7 @@ export default {
     availableKinds() { return this.draft?.target === 'ip' ? kindOptions : kindOptions.slice(0, 1) },
   },
   methods: {
-    ipText(item) { return item.value ? `某 IP ${periods.find(p => p.value === item.period)?.label}达到 ${item.value}，${item.penalty_seconds} 秒内${item.action === 'challenge' ? '人机验证' : '禁止访问'}` : `某 IP ${periods.find(p => p.value === item.period)?.label}：未设置` },
+    ipText(item) { return `某 IP ${periods.find(p => p.value === item.period)?.label}达到 ${item.value || 0}，${item.penalty_seconds || 0} 秒内${item.action === 'challenge' ? '人机验证' : '禁止访问'}` },
     serviceText(rule) { return `${selectorOptions.find(item => item.value === rule.selector)?.label || rule.selector} [${rule.selector === 'limit_by_per_ip' ? this.clientIpSource : rule.name || 'Consumer'}]，触发后 ${rule.penalty_seconds} 秒内${rule.action === 'challenge' ? '人机验证' : '禁止访问'}` },
     childText(child) { return `${child.all ? '全量匹配' : `值为 ${child.matchMode === 'group' ? this.ipGroups.find(group => group.id === child.matchValue)?.name || '已删除的 IP 组' : child.matchValue}`} 时，${periods.find(item => item.value === child.period)?.label}达到 ${child.value}` },
     openIp(item) { this.draft = withPeriod({ ...item, penalty_seconds: item.value ? item.penalty_seconds : 300, target: 'ip' }) },
