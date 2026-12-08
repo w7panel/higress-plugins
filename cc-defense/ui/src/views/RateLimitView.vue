@@ -19,7 +19,7 @@
       <section class="rule-section">
         <h3>基础防护 <small>按 IP 限流，只能编辑和开关</small></h3>
         <a-table :columns="basicColumns" :data="ipItems" row-key="id" :pagination="false">
-          <template #id="{ record }">{{ record.id || '—' }}</template>
+          <template #id="{ record }">{{ record.id || '-' }}</template>
           <template #description="{ record }">{{ ipText(record) }}</template>
           <template #state="{ record }"><a-switch v-model="record.enabled" :disabled="!record.value" @change="record.configured = true; save()" /></template>
           <template #operation="{ record }"><a-link @click="openIp(record)">编辑</a-link></template>
@@ -29,10 +29,10 @@
         <div class="row heading"><h3>高级防护 <small>按服务限流，最多 10 条主规则</small></h3>
           <a-button type="primary" @click="openService()"><template #icon><icon-plus /></template>创建防护规则</a-button>
         </div>
-        <a-table :columns="serviceColumns" :data="serviceRows" row-key="rowId" :pagination="false">
+        <a-table :columns="serviceColumns" :data="serviceRows" row-key="rowId" :row-class="record => record.child ? 'child-row' : ''" :pagination="false">
           <template #description="{ record }">{{ record.child ? childText(record.child) : serviceText(record.rule) }} <a-link v-if="!record.child" @click="openChild(record.rule)">添加子规则</a-link></template>
           <template #state="{ record }"><a-switch v-if="!record.child" v-model="record.rule.enabled" @change="save" /></template>
-          <template #operation="{ record }">
+          <template #operation="{ record }"><div class="table-actions">
             <template v-if="record.child">
               <a-link @click="openChild(record.rule, record.child)">编辑</a-link>
               <a-link status="danger" @click="removeChild(record.rule, record.child)">删除</a-link>
@@ -41,7 +41,7 @@
               <a-link @click="openService(record.rule)">编辑</a-link>
               <a-link status="danger" @click="serviceItems.splice(serviceItems.indexOf(record.rule), 1); save()">删除</a-link>
             </template>
-          </template>
+          </div></template>
         </a-table>
       </section>
     </div>
@@ -59,14 +59,14 @@
           </a-form-item>
         </template>
         <a-form-item v-if="draft.target === 'child' || draft.target === 'new-child' || draft.target === 'new-service'">
-          <template #label>匹配值 <a-checkbox v-model="draft.all" :disabled="draft.matchType === 'consumer'">全量匹配</a-checkbox></template>
+          <template #label><span class="field-label">匹配值 <a-checkbox v-model="draft.all" :disabled="draft.matchType === 'consumer'">全量匹配</a-checkbox></span></template>
           <div class="inline">
             <a-select popup-container=".arco-modal" v-if="draft.matchType !== 'consumer'" v-model="draft.matchMode" :disabled="draft.all">
               <template v-if="draft.matchType === 'ip'"><a-option value="exact">精准 IP 匹配</a-option><a-option value="range">IP 段匹配</a-option><a-option value="group">IP 组</a-option></template>
               <template v-else><a-option value="exact">精准匹配</a-option><a-option value="prefix">前缀匹配</a-option><a-option value="regex">正则匹配</a-option></template>
             </a-select>
-            <a-select popup-container=".arco-modal" v-if="draft.matchType === 'ip' && draft.matchMode === 'group'" v-model="draft.matchValue" :disabled="draft.all" placeholder="选择 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select>
-            <a-input v-else v-model="draft.matchValue" :disabled="draft.all" :placeholder="draft.matchType === 'ip' ? 'IP 或 CIDR' : '匹配值'" />
+            <a-select popup-container=".arco-modal" class="match-value" v-if="draft.matchType === 'ip' && draft.matchMode === 'group'" v-model="draft.matchValue" :disabled="draft.all" placeholder="选择 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select>
+            <a-input v-else :class="draft.matchType === 'consumer' ? 'full-value' : 'match-value'" v-model="draft.matchValue" :disabled="draft.all" :placeholder="draft.matchType === 'ip' ? 'IP 或 CIDR' : '匹配值'" />
           </div>
         </a-form-item>
         <a-form-item v-if="draft.target !== 'service'" label="限流阈值"><div class="inline">
@@ -108,7 +108,7 @@ const kindOptions = [{ value: 'query', label: '按请求次数' }, { value: 'int
 const windows = [{ value: 'second', label: '每秒' }, { value: 'minute', label: '每分钟' }, { value: 'hour', label: '每小时' }, { value: 'day', label: '每天' }]
 const withPeriod = item => ({ ...item, kind: item.period.split('_per_')[0], window: item.period.split('_per_')[1] })
 const basicColumns = [{ title: 'ID', slotName: 'id', width: 120 }, { title: '按 IP 限流规则', slotName: 'description' }, { title: '操作', slotName: 'operation', width: 100 }, { title: '状态', slotName: 'state', width: 100, align: 'right' }]
-const serviceColumns = [{ title: 'ID', dataIndex: 'id', width: 120 }, { title: '按服务限流规则', slotName: 'description' }, { title: '操作', slotName: 'operation', width: 110 }, { title: '状态', slotName: 'state', width: 100, align: 'right' }]
+const serviceColumns = [{ title: 'ID', dataIndex: 'id', width: 120 }, { title: '按服务限流规则', slotName: 'description' }, { title: '操作', slotName: 'operation', width: 160 }, { title: '状态', slotName: 'state', width: 100, align: 'right' }]
 const threshold = item => {
   const found = periods.find(period => Number(item[period.value]) > 0)
   return { period: found?.value || 'query_per_second', value: found ? Number(item[found.value]) : 0 }
@@ -140,7 +140,7 @@ export default {
   computed: {
     isDomain() { return pluginState.configScope === 'rule' },
     redisConfigured() { return this.isDomain ? pluginState.sharedRedisConfigured : Boolean(pluginState.config?.redis?.service_name) },
-    serviceRows() { return this.serviceItems.flatMap(rule => [{ rowId: rule.id, id: rule.id, rule }, ...rule.limit_keys.map((child, index) => ({ rowId: `${rule.id}-${index}`, id: '—', rule, child }))]) },
+    serviceRows() { return this.serviceItems.flatMap(rule => [{ rowId: rule.id, id: rule.id, rule }, ...rule.limit_keys.map((child, index) => ({ rowId: `${rule.id}-${index}`, id: '-', rule, child }))]) },
     draftTitle() { return this.draft?.target === 'ip' ? '编辑基础防护' : this.draft?.target?.includes('child') ? '编辑子规则' : '服务防护规则' },
     clientIpSource,
     ipGroups,
@@ -247,9 +247,12 @@ export default {
 .page{width:100%}.settings{padding:16px;border:1px solid #e5e6eb;border-radius:8px;background:#f7f8fa;margin-bottom:16px}.rule-section{margin-top:24px}
 .setting-row{display:grid;grid-template-columns:110px 1fr;gap:16px;padding:12px 0;border-bottom:1px solid #e5e6eb}.setting-row:last-child{border-bottom:0}.setting-row strong{padding-top:5px}.choice-cards{display:flex;flex-wrap:wrap;gap:12px}.choice-cards :deep(.arco-radio){display:inline-flex;align-items:flex-start;width:180px;margin:0;padding:12px;border:1px solid #e5e6eb;border-radius:4px}.choice-cards :deep(.arco-radio-checked){border-color:rgb(var(--primary-6));background:rgb(var(--primary-1))}.choice-cards small{display:block;color:#86909c;margin-top:5px}
 h3{margin:0 0 16px;font-size:16px}h3 small{font-weight:400;color:#86909c;margin-left:8px}
-.row,.actions,.inline{display:flex;align-items:center;gap:16px}.row{margin-bottom:16px}.row strong{min-width:90px}
+.row,.actions{display:flex;align-items:center;gap:16px}.row{margin-bottom:16px}.row strong{min-width:90px}
+.inline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;width:100%}.inline>*{min-width:0;width:100%}.match-value{grid-column:span 2}.full-value{grid-column:1/-1}
+.field-label,.table-actions{display:inline-flex;align-items:center;gap:12px;white-space:nowrap}.table-actions{gap:16px}
+:deep(.child-row .arco-table-td){background:#f7f8fa}
 .heading{justify-content:space-between}.heading h3{margin:0}.actions{justify-content:flex-end;margin-top:16px}
-.rule-section :deep(.arco-link + .arco-link){margin-left:12px}.rule-section :deep(.arco-table-td .arco-switch){margin-left:auto}
-.inline>*{flex:1;min-width:0}.disabled{pointer-events:none;opacity:.55}
+.rule-section :deep(.arco-table-td .arco-switch){margin-left:auto}
+.disabled{pointer-events:none;opacity:.55}
 @media(max-width:640px){.setting-row{grid-template-columns:1fr;gap:8px}.inline{flex-wrap:wrap}.inline>*{flex-basis:45%}}
 </style>

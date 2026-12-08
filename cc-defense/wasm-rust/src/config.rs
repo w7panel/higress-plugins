@@ -410,6 +410,14 @@ mod tests {
         assert!(cfg.list_items[0].rule.match_value("customer-b", &cfg.ip_groups).is_none());
     }
     #[test]
+    fn list_uses_service_match_modes() {
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"list_items":[{"id":"10001","limit_by_per_header":"x-user","limit_keys":[{"key":"regexp:^team-"}],"action":"block"},{"id":"10002","limit_by_per_cookie":"session","limit_keys":[{"key":"*"}],"action":"allow"}]}"#;
+        let cfg = parse(raw).unwrap();
+        assert!(cfg.list_items[0].rule.match_value("team-a", &cfg.ip_groups).is_some());
+        assert!(cfg.list_items[0].rule.match_value("other", &cfg.ip_groups).is_none());
+        assert!(cfg.list_items[1].rule.match_value("anything", &cfg.ip_groups).is_some());
+    }
+    #[test]
     fn dynamic_regex_is_compiled_once_and_matches_literal_prefix() {
         let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_service_items":[{"id":"10001","limit_by_per_param":"q","limit_keys":[{"key":"regexp:^a\\.b.*","query_per_second":1}]}]}"#;
         let cfg = parse(raw).unwrap();
