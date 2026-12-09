@@ -1,6 +1,6 @@
 <template>
   <section class="page">
-    <div class="heading"><h3>IP 组管理</h3><a-button type="primary" @click="add">新增 IP 组</a-button></div>
+    <div class="heading"><h3>IP 组管理</h3><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增 IP 组</a-button></div>
     <a-alert v-if="saveError" type="error">{{ saveError }}</a-alert>
     <a-table :data="allGroups" :columns="columns" row-key="id" :pagination="false">
       <template #content="{ record }">{{ (record.cidrs || []).length }} 个 CIDR，{{ (record.regions || []).length }} 个附加地址</template>
@@ -30,11 +30,12 @@
 import { buildMatch } from '@/utils/service-match.mjs'
 import { clone, persistPluginConfig, pluginState } from '@/utils/plugin-config'
 import RegionSelector from '@/components/RegionSelector.vue'
+import { IconPlus } from '@arco-design/web-vue/es/icon'
 
 const columns = [{ title: '名称', dataIndex: 'name' }, { title: '内容', slotName: 'content' }, { title: '操作', slotName: 'operation', width: 130 }]
 
 export default {
-  components: { RegionSelector },
+  components: { RegionSelector, IconPlus },
   data() { return { groups: clone(pluginState.config.ip_groups || []), sharedGroups: pluginState.configScope === 'rule' ? clone(pluginState.sharedIpGroups) : [], draft: null, columns, saving: false, saveError: '' } },
   computed: { allGroups() { return [...this.sharedGroups, ...this.groups] } },
   methods: {
