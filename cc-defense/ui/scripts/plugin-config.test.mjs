@@ -87,6 +87,37 @@ test('empty local domain keeps its selected switch state', async () => {
   assert.equal(pluginState.enabled, false)
 })
 
+test('global switch is reflected in the Wasm config', async () => {
+  const saves = []
+  globalThis.window = { $wujie: { props: { savePluginConfig: async (config, enabled) => { saves.push({ config, enabled }) } } } }
+  pluginState.configScope = 'global'
+  pluginState.config = { rule_name: 'global', rule_by_ip_items: [{ id: '10001', query_per_second: 1 }] }
+  pluginState.enabled = false
+  await persistPluginConfig({}, [])
+  pluginState.enabled = true
+  await persistPluginConfig({}, [])
+  assert.deepEqual(saves.map(save => [save.enabled, save.config.local_disabled]), [[true, true], [true, undefined]])
+  assert.equal(saves[1].config.rule_by_ip_items.length, 1)
+})
+
+test('embedded global off state controls global and following domain views', () => {
+  globalThis.window = { $wujie: { props: {
+    configScope: 'global', pluginEnabled: true,
+    pluginConfig: { rule_name: 'global', local_disabled: true },
+  } } }
+  loadPluginState()
+  assert.equal(pluginState.enabled, false)
+
+  window.$wujie.props = {
+    configScope: 'rule', pluginEnabled: false, globalPluginEnabled: true,
+    globalPluginConfig: { rule_name: 'global', local_disabled: true },
+  }
+  loadPluginState()
+  assert.equal(pluginState.followingGlobal, true)
+  assert.equal(pluginState.enabled, false)
+  assert.equal(pluginState.sharedEnabled, false)
+})
+
 test('legacy disabled rule follows global while explicit local disabled stays local', () => {
   globalThis.window = { $wujie: { props: {
     configScope: 'rule', pluginEnabled: false, pluginConfig: { rule_name: 'old', rule_by_ip_items: [{ id: '10001' }] }, globalPluginEnabled: true,

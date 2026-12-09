@@ -57,8 +57,8 @@ export function loadPluginState() {
   pluginState.configScope = props.configScope === 'rule' ? 'rule' : 'global'
   pluginState.followingGlobal = followingGlobal
   pluginState.enabled = pluginState.configScope === 'rule'
-    ? (followingGlobal ? props.globalPluginEnabled !== false : pluginConfig.local_disabled !== true)
-    : props.pluginEnabled ?? props.pluginConfigEnabled ?? props.enabled ?? true
+    ? (followingGlobal ? props.globalPluginEnabled !== false && props.globalPluginConfig?.local_disabled !== true : pluginConfig.local_disabled !== true)
+    : (props.pluginEnabled ?? props.pluginConfigEnabled ?? props.enabled ?? true) && pluginConfig.local_disabled !== true
   pluginState.pluginId = typeof props.pluginId === 'string' ? props.pluginId : ''
   pluginState.namespace = typeof props.namespace === 'string' ? props.namespace : ''
   pluginState.ingressName = typeof props.ingressName === 'string' ? props.ingressName : ''
@@ -68,7 +68,7 @@ export function loadPluginState() {
   pluginState.sharedChallengeConfigured = props.sharedChallengeConfigured ?? Boolean(props.globalPluginConfig?.challenge?.secret)
   pluginState.sharedIpSource = props.globalPluginConfig?.ip_source || 'from-header-x-forwarded-for'
   pluginState.sharedIpGroups = props.globalPluginConfig?.ip_groups || []
-  pluginState.sharedEnabled = props.globalPluginEnabled ?? true
+  pluginState.sharedEnabled = props.globalPluginEnabled !== false && props.globalPluginConfig?.local_disabled !== true
   pluginState.sharedProtectionMode = props.globalPluginConfig?.protection_mode || 'block'
   pluginState.sharedConfig = clone(props.globalPluginConfig)
 }
@@ -110,14 +110,13 @@ export function persistPluginConfig(config, keys) {
   const hasRules = Boolean(saved.rule_by_ip_items?.length || saved.rule_by_service_items?.length || saved.list_items?.length)
   const hadRules = Boolean(pluginState.config.rule_by_ip_items?.length || pluginState.config.rule_by_service_items?.length || pluginState.config.list_items?.length)
   const enabled = scope === 'rule' ? requestedEnabled || (hasRules && !hadRules && pluginState.config.local_disabled !== true) : requestedEnabled
-  if (scope === 'rule') {
-    if (enabled) delete saved.local_disabled
-    else saved.local_disabled = true
-  }
-  try { await Promise.resolve(savePluginConfig(saved, scope === 'rule' ? true : enabled)) }
+  if (enabled) delete saved.local_disabled
+  else saved.local_disabled = true
+  // Keep Wasm active so changes to the embedded off state reach the gateway.
+  try { await Promise.resolve(savePluginConfig(saved, true)) }
   catch (error) {
     if (!/409|has been modified/i.test(error?.message || '') && error?.response?.status !== 409) throw error
-    await Promise.resolve(savePluginConfig(saved, scope === 'rule' ? true : enabled))
+    await Promise.resolve(savePluginConfig(saved, true))
   }
   pluginState.enabled = enabled
   pluginState.followingGlobal = false
