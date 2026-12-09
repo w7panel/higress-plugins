@@ -123,9 +123,12 @@ export default {
   components: { IconPlus },
   data() {
     const config = clone(pluginState.config)
-    const ipItems = [basic('10001', 'query_per_second', 10, 600), basic('10002', 'intercept_per_minute', 10, 1800), basic('', 'error_per_second', 0, 0)]
-    ;(config.rule_by_ip_items || []).forEach((item, index) => {
-      if (index < 3) ipItems[index] = { ...ipItems[index], ...threshold(item), ...item, id: item.id || ipItems[index].id, enabled: item.enabled !== false, configured: true }
+    const ipItems = [basic('10001', 'query_per_second', 20, 600), basic('10002', 'intercept_per_minute', 10, 1800), basic('10003', 'error_per_minute', 10, 600)]
+    ;(config.rule_by_ip_items || []).forEach(item => {
+      const index = ipItems.findIndex(rule => rule.id === item.id)
+      const rule = { ...(index < 0 ? basic(item.id || ruleId(ipItems), 'query_per_second', 0, 0) : ipItems[index]), ...threshold(item), ...item, id: item.id || ruleId(ipItems), enabled: item.enabled !== false, configured: true }
+      if (index < 0) ipItems.push(rule)
+      else ipItems[index] = rule
     })
     const serviceItems = (config.rule_by_service_items || []).map(item => {
       const type = selector(item)
