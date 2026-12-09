@@ -1,6 +1,6 @@
 use regex::Regex;
 use serde::Deserialize;
-use std::{cell::OnceCell, collections::HashMap, net::IpAddr};
+use std::{cell::OnceCell, collections::HashMap, net::IpAddr, sync::LazyLock};
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Config {
@@ -93,7 +93,16 @@ pub struct RegionRule {
     pub field: String,
     pub value: String,
     #[serde(default)] pub province: Option<String>,
+    #[serde(default)] pub isp_type: Option<String>,
     #[serde(default)] pub exclude: bool,
+}
+
+static ISP_GROUPS: LazyLock<HashMap<String, HashMap<String, Vec<String>>>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../ui/src/utils/isp-groups.json")).expect("valid ISP groups")
+});
+
+fn isp_aliases(isp_type: &str, name: &str) -> Option<&'static Vec<String>> {
+    ISP_GROUPS.get(isp_type)?.get(name)
 }
 
 impl IpGroup {
@@ -105,7 +114,11 @@ impl IpGroup {
         self.regions.iter().any(|rule| {
             let index = match rule.field.as_str() { "country" => 0, "province" => 1, "city" => 2, "isp" => 3, _ => return false };
             let value = parts.get(index).copied().unwrap_or_default();
-            let matches = value == rule.value || (rule.field == "country" && parts.get(4).copied() == Some(rule.value.as_str()));
+            let matches = if let Some(isp_type) = rule.isp_type.as_deref() {
+                isp_aliases(isp_type, &rule.value).is_some_and(|aliases| aliases.iter().any(|alias| alias == value))
+            } else {
+                value == rule.value || (rule.field == "country" && parts.get(4).copied() == Some(rule.value.as_str()))
+            };
             let province_matches = rule.field != "city" || rule.province.as_deref().is_none_or(|name| parts.get(1).copied() == Some(name));
             !value.is_empty() && (matches && province_matches) != rule.exclude
         })
@@ -246,7 +259,7 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
     for group in &cfg.ip_groups {
         if group.id.trim().is_empty() || group.name.trim().is_empty() || !group_ids.insert(group.id.as_str()) ||
             (group.cidrs.is_empty() && group.regions.is_empty()) || group.cidrs.iter().any(|cidr| !cidr.contains('/') || !ip_valid(cidr)) ||
-            group.regions.iter().any(|rule| !["country", "province", "city", "isp"].contains(&rule.field.as_str()) || rule.value.trim().is_empty() || rule.province.as_ref().is_some_and(|name| rule.field != "city" || name.trim().is_empty())) {
+            group.regions.iter().any(|rule| !["country", "province", "city", "isp"].contains(&rule.field.as_str()) || rule.value.trim().is_empty() || rule.province.as_ref().is_some_and(|name| rule.field != "city" || name.trim().is_empty()) || rule.isp_type.as_ref().is_some_and(|kind| rule.field != "isp" || isp_aliases(kind, &rule.value).is_none())) {
             return Err("invalid IP group".into());
         }
     }
@@ -399,6 +412,14 @@ mod tests {
         assert!(cfg.ip_groups[2].matches("1.184.192.0"));
         assert!(!cfg.ip_groups[3].matches("1.184.192.0"));
         assert!(!cfg.ip_groups[0].matches("1.2.3.4"));
+    }
+    #[test]
+    fn isp_group_matches_all_mapped_names_and_rejects_unknown_choices() {
+        assert_eq!(isp_aliases("基础运营商", "中国电信").unwrap(), &["中国电信", "电信"]);
+        let raw = r#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_ip_items":[{"id":"10001","query_per_second":1}],"ip_groups":[{"id":"education","name":"Education","regions":[{"field":"isp","isp_type":"其他运营商","value":"教育网"}]}]}"#;
+        let cfg = parse(raw.as_bytes()).unwrap();
+        assert!(cfg.ip_groups[0].matches("1.184.192.0"));
+        assert!(parse(raw.replace("其他运营商", "不存在的类型").as_bytes()).is_err());
     }
     #[test]
     fn route_inherits_global_groups() {

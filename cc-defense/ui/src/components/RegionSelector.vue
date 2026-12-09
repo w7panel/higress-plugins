@@ -14,21 +14,30 @@
         <a-option v-for="name in cities" :key="name" :value="name">{{ name }}</a-option>
       </a-select>
     </template>
-    <a-select v-else popup-container=".arco-modal" allow-search :model-value="modelValue.value" @change="value => update('isp', value)" placeholder="选择运营商">
-      <a-option v-for="name in options.isps" :key="name" :value="name">{{ name }}</a-option>
-    </a-select>
+    <template v-else>
+      <a-select popup-container=".arco-modal" :model-value="ispType" @change="changeIspType" placeholder="选择类型">
+        <a-option v-for="type in Object.keys(ispGroups)" :key="type" :value="type">{{ type }}</a-option>
+        <a-option value="其他">其他（全部原始名称）</a-option>
+      </a-select>
+      <a-select popup-container=".arco-modal" allow-search :model-value="modelValue.value" @change="value => update('isp', value)" placeholder="选择运营商">
+        <a-option v-for="name in ispNames" :key="name" :value="name">{{ name }}</a-option>
+      </a-select>
+    </template>
   </div>
 </template>
 
 <script>
 import options from '@/utils/region-options.json'
+import ispGroups from '@/utils/isp-groups.json'
 
 export default {
   props: { modelValue: { type: Object, required: true } },
   emits: ['update:modelValue'],
-  data: () => ({ options }),
+  data: () => ({ options, ispGroups }),
   computed: {
     kind() { return ['province', 'city'].includes(this.modelValue.field) ? 'region' : this.modelValue.field },
+    ispType() { return this.modelValue.isp_type || '其他' },
+    ispNames() { return this.ispType === '其他' ? options.isps : Object.keys(ispGroups[this.ispType] || {}) },
     countryCode() { return options.countries.find(item => item.code === this.modelValue.value || item.name === this.modelValue.value || item.aliases?.includes(this.modelValue.value))?.code },
     provinces() { return Object.keys(options.provinces) },
     province() {
@@ -40,8 +49,12 @@ export default {
     cities() { return options.provinces[this.province] || [] },
   },
   methods: {
-    update(field, value, province) { this.$emit('update:modelValue', { field, value, ...(province ? { province } : {}), exclude: this.modelValue.exclude }) },
-    changeKind(kind) { this.update(kind === 'region' ? 'province' : kind, kind === 'country' ? 'CN' : '') },
+    update(field, value, province, ispType) {
+      const type = ispType ?? this.modelValue.isp_type
+      this.$emit('update:modelValue', { field, value, ...(province ? { province } : {}), ...(field === 'isp' && type && type !== '其他' ? { isp_type: type } : {}), exclude: this.modelValue.exclude })
+    },
+    changeKind(kind) { this.update(kind === 'region' ? 'province' : kind, kind === 'country' ? 'CN' : '', undefined, kind === 'isp' ? '基础运营商' : undefined) },
+    changeIspType(type) { this.update('isp', '', undefined, type) },
     changeCity(city) { this.update(city ? 'city' : 'province', city || this.province, city ? this.province : '') },
   },
 }

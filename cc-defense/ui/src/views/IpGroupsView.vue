@@ -47,7 +47,7 @@ export default {
       if (!name || this.allGroups.some(group => group.id !== draft.id && group.name === name)) return this.$message.error('请输入不重复的名称')
       try { cidrs.forEach(value => buildMatch('ip', 'range', value, false)) }
       catch (error) { return this.$message.error(error.message) }
-      const regions = draft.regions.map(region => ({ field: region.field, value: region.value.trim(), ...(region.field === 'city' && region.province ? { province: region.province } : {}), exclude: region.exclude }))
+      const regions = draft.regions.map(region => ({ field: region.field, value: region.value.trim(), ...(region.field === 'city' && region.province ? { province: region.province } : {}), ...(region.field === 'isp' && region.isp_type ? { isp_type: region.isp_type } : {}), exclude: region.exclude }))
       if (regions.some(region => !region.value) || (!cidrs.length && !regions.length)) return this.$message.error('请填写 CIDR 或附加地址')
       const next = this.groups.filter(group => group.id !== draft.id)
       next.push({ id: draft.id, name, cidrs, regions })
