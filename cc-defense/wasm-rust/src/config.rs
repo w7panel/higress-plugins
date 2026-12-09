@@ -92,6 +92,7 @@ pub struct IpGroup {
 pub struct RegionRule {
     pub field: String,
     pub value: String,
+    #[serde(default)] pub province: Option<String>,
     #[serde(default)] pub exclude: bool,
 }
 
@@ -100,10 +101,13 @@ impl IpGroup {
         if self.cidrs.iter().any(|cidr| ip_matches(cidr, ip)) { return true; }
         if self.regions.is_empty() { return false; }
         let Some(region) = crate::ip_region::lookup(ip) else { return false; };
+        let parts: Vec<_> = region.split('|').collect();
         self.regions.iter().any(|rule| {
             let index = match rule.field.as_str() { "country" => 0, "province" => 1, "city" => 2, "isp" => 3, _ => return false };
-            let value = region.split('|').nth(index).unwrap_or_default();
-            !value.is_empty() && (value == rule.value) != rule.exclude
+            let value = parts.get(index).copied().unwrap_or_default();
+            let matches = value == rule.value || (rule.field == "country" && parts.get(4).copied() == Some(rule.value.as_str()));
+            let province_matches = rule.field != "city" || rule.province.as_deref().is_none_or(|name| parts.get(1).copied() == Some(name));
+            !value.is_empty() && (matches && province_matches) != rule.exclude
         })
     }
 }
@@ -242,7 +246,7 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
     for group in &cfg.ip_groups {
         if group.id.trim().is_empty() || group.name.trim().is_empty() || !group_ids.insert(group.id.as_str()) ||
             (group.cidrs.is_empty() && group.regions.is_empty()) || group.cidrs.iter().any(|cidr| !cidr.contains('/') || !ip_valid(cidr)) ||
-            group.regions.iter().any(|rule| !["country", "province", "city", "isp"].contains(&rule.field.as_str()) || rule.value.trim().is_empty()) {
+            group.regions.iter().any(|rule| !["country", "province", "city", "isp"].contains(&rule.field.as_str()) || rule.value.trim().is_empty() || rule.province.as_ref().is_some_and(|name| rule.field != "city" || name.trim().is_empty())) {
             return Err("invalid IP group".into());
         }
     }
@@ -384,6 +388,17 @@ mod tests {
         assert!(cfg.list_items[0].rule.match_value("2.2.21.1", &cfg.ip_groups).is_none());
         assert!(cfg.list_items[1].rule.match_value("2.2.21.1", &cfg.ip_groups).is_some());
         assert!(cfg.list_items[1].rule.match_value("1.2.3.4", &cfg.ip_groups).is_none());
+    }
+    #[test]
+    fn groups_match_country_code_and_city_with_province() {
+        let raw = r#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_groups":[{"id":"country","name":"China","regions":[{"field":"country","value":"CN"}]},{"id":"legacy","name":"China old","regions":[{"field":"country","value":"中国"}]},{"id":"city","name":"Shenzhen","regions":[{"field":"city","value":"深圳市","province":"广东省"}]},{"id":"other","name":"Other province","regions":[{"field":"city","value":"深圳市","province":"江苏省"}]}]}"#.as_bytes();
+        let cfg: Config = serde_json::from_slice(raw).unwrap();
+        assert_eq!(crate::ip_region::lookup("1.184.192.0"), Some("中国|广东省|深圳市|中国教育网|CN"));
+        assert!(cfg.ip_groups[0].matches("1.184.192.0"));
+        assert!(cfg.ip_groups[1].matches("1.184.192.0"));
+        assert!(cfg.ip_groups[2].matches("1.184.192.0"));
+        assert!(!cfg.ip_groups[3].matches("1.184.192.0"));
+        assert!(!cfg.ip_groups[0].matches("1.2.3.4"));
     }
     #[test]
     fn route_inherits_global_groups() {

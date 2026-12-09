@@ -13,12 +13,11 @@
         <a-form-item label="附加地址（多条按或匹配）">
           <div class="regions">
             <div v-for="(region, index) in draft.regions" :key="index" class="region-row">
-              <a-select popup-container=".arco-modal" v-model="region.field"><a-option value="country">国家</a-option><a-option value="province">省份</a-option><a-option value="city">城市</a-option><a-option value="isp">运营商</a-option></a-select>
-              <a-input v-model="region.value" placeholder="输入 ip2region 中的名称" />
+              <RegionSelector :model-value="region" @update:model-value="draft.regions[index] = $event" />
               <a-checkbox v-model="region.exclude">反选</a-checkbox>
               <a-link status="danger" @click="draft.regions.splice(index, 1)">删除</a-link>
             </div>
-            <a-button @click="draft.regions.push({ field: 'country', value: '', exclude: false })">添加附加地址</a-button>
+            <a-button @click="draft.regions.push({ field: 'country', value: 'CN', exclude: false })">添加附加地址</a-button>
           </div>
         </a-form-item>
         <div class="actions"><a-button @click="draft = null">取消</a-button><a-button type="primary" :loading="saving" @click="confirm">确定</a-button></div>
@@ -30,10 +29,12 @@
 <script>
 import { buildMatch } from '@/utils/service-match.mjs'
 import { clone, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import RegionSelector from '@/components/RegionSelector.vue'
 
 const columns = [{ title: '名称', dataIndex: 'name' }, { title: '内容', slotName: 'content' }, { title: '操作', slotName: 'operation', width: 130 }]
 
 export default {
+  components: { RegionSelector },
   data() { return { groups: clone(pluginState.config.ip_groups || []), sharedGroups: pluginState.configScope === 'rule' ? clone(pluginState.sharedIpGroups) : [], draft: null, columns, saving: false, saveError: '' } },
   computed: { allGroups() { return [...this.sharedGroups, ...this.groups] } },
   methods: {
@@ -46,7 +47,7 @@ export default {
       if (!name || this.allGroups.some(group => group.id !== draft.id && group.name === name)) return this.$message.error('请输入不重复的名称')
       try { cidrs.forEach(value => buildMatch('ip', 'range', value, false)) }
       catch (error) { return this.$message.error(error.message) }
-      const regions = draft.regions.map(region => ({ field: region.field, value: region.value.trim(), exclude: region.exclude }))
+      const regions = draft.regions.map(region => ({ field: region.field, value: region.value.trim(), ...(region.field === 'city' && region.province ? { province: region.province } : {}), exclude: region.exclude }))
       if (regions.some(region => !region.value) || (!cidrs.length && !regions.length)) return this.$message.error('请填写 CIDR 或附加地址')
       const next = this.groups.filter(group => group.id !== draft.id)
       next.push({ id: draft.id, name, cidrs, regions })
@@ -68,5 +69,5 @@ export default {
 </script>
 
 <style scoped>
-.heading,.actions,.region-row{display:flex;align-items:center;gap:12px}.heading{justify-content:space-between;margin-bottom:16px}.heading h3{margin:0;font-size:16px}.actions{justify-content:flex-end}.regions{width:100%;display:grid;gap:10px}.region-row > :first-child{width:110px}.region-row > :nth-child(2){flex:1}.page :deep(.arco-link + .arco-popconfirm){margin-left:12px}
+.heading,.actions,.region-row{display:flex;align-items:center;gap:12px}.heading{justify-content:space-between;margin-bottom:16px}.heading h3{margin:0;font-size:16px}.actions{justify-content:flex-end}.regions{width:100%;display:grid;gap:10px}.page :deep(.arco-link + .arco-popconfirm){margin-left:12px}
 </style>
