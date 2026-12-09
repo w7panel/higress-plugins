@@ -15,6 +15,7 @@ export const pluginState = reactive({
   sharedIpGroups: [],
   sharedEnabled: true,
   sharedProtectionMode: 'block',
+  sharedConfig: {},
 })
 
 export function clone(value) {
@@ -64,10 +65,12 @@ export function loadPluginState() {
   pluginState.sharedIpGroups = props.globalPluginConfig?.ip_groups || []
   pluginState.sharedEnabled = props.globalPluginEnabled ?? true
   pluginState.sharedProtectionMode = props.globalPluginConfig?.protection_mode || 'block'
+  pluginState.sharedConfig = clone(props.globalPluginConfig)
 }
 
 export const clientIpSource = () => pluginState.configScope === 'rule' ? pluginState.sharedIpSource : pluginState.config.ip_source || 'from-header-x-forwarded-for'
 export const ipGroups = () => pluginState.configScope === 'rule' ? [...pluginState.sharedIpGroups, ...(pluginState.config.ip_groups || [])] : pluginState.config.ip_groups || []
+export const countEnabled = (...groups) => groups.reduce((total, items) => total + items.filter(item => item.enabled !== false).length, 0)
 
 let saveQueue = Promise.resolve()
 

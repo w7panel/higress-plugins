@@ -12,8 +12,10 @@
         <a-radio value="block">拦截模式<small>触发规则后执行动作</small></a-radio><a-radio value="observe">观察模式<small>放行请求并记录日志</small></a-radio>
       </a-radio-group></div>
     </section>
-      <a-alert :type="!enabled ? 'warning' : mode === 'observe' ? 'info' : 'success'">
-        {{ followingGlobal ? '当前域名跟随全局配置' : !enabled ? 'CC 防护已关闭' : mode === 'observe' ? '观察模式：只记录日志并返回额度响应头，所有请求放行' : '拦截模式：触发规则后执行动作' }}
+      <a-alert :type="effectiveEnabled ? 'success' : 'error'" class="status-alert">
+        当前状态：<strong>{{ effectiveEnabled ? '开启' : '关闭' }}</strong>
+        <span>已启用防护规则：{{ enabledRuleCount }} 条</span>
+        <span>已启用黑白名单：{{ blockRuleCount }} 条</span>
       </a-alert>
     <div :class="{ disabled: followingGlobal || !redisConfigured }">
       <section class="rule-section">
@@ -85,7 +87,7 @@
 </template>
 
 <script>
-import { clientIpSource, clone, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { clientIpSource, clone, countEnabled, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
 import { buildMatch, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
@@ -107,8 +109,8 @@ const selectorOptions = selectors.map(([value, label]) => ({ value, label }))
 const kindOptions = [{ value: 'query', label: '按请求次数' }, { value: 'intercept', label: '按拦截次数' }, { value: 'error', label: '按错误页次数' }]
 const windows = [{ value: 'second', label: '每秒' }, { value: 'minute', label: '每分钟' }, { value: 'hour', label: '每小时' }, { value: 'day', label: '每天' }]
 const withPeriod = item => ({ ...item, kind: item.period.split('_per_')[0], window: item.period.split('_per_')[1] })
-const basicColumns = [{ title: 'ID', slotName: 'id', width: 120 }, { title: '按 IP 限流规则', slotName: 'description' }, { title: '操作', slotName: 'operation', width: 100 }, { title: '状态', slotName: 'state', width: 100, align: 'right' }]
-const serviceColumns = [{ title: 'ID', dataIndex: 'id', width: 120 }, { title: '按服务限流规则', slotName: 'description' }, { title: '操作', slotName: 'operation', width: 160 }, { title: '状态', slotName: 'state', width: 100, align: 'right' }]
+const basicColumns = [{ title: 'ID', slotName: 'id', width: 120 }, { title: '按 IP 限流规则', slotName: 'description' }, { title: '操作', slotName: 'operation', width: 160 }, { title: '状态', slotName: 'state', width: 130, align: 'right' }]
+const serviceColumns = [{ title: 'ID', dataIndex: 'id', width: 120 }, { title: '按服务限流规则', slotName: 'description' }, { title: '操作', slotName: 'operation', width: 160 }, { title: '状态', slotName: 'state', width: 130, align: 'right' }]
 const threshold = item => {
   const found = periods.find(period => Number(item[period.value]) > 0)
   return { period: found?.value || 'query_per_second', value: found ? Number(item[found.value]) : 0 }
@@ -123,7 +125,7 @@ export default {
     const config = clone(pluginState.config)
     const ipItems = [basic('10001', 'query_per_second', 10, 600), basic('10002', 'intercept_per_minute', 10, 1800), basic('', 'error_per_second', 0, 0)]
     ;(config.rule_by_ip_items || []).forEach((item, index) => {
-      if (index < 3) ipItems[index] = { ...ipItems[index], ...threshold(item), ...item, id: item.id || ipItems[index].id, configured: true }
+      if (index < 3) ipItems[index] = { ...ipItems[index], ...threshold(item), ...item, id: item.id || ipItems[index].id, enabled: item.enabled !== false, configured: true }
     })
     const serviceItems = (config.rule_by_service_items || []).map(item => {
       const type = selector(item)
@@ -139,6 +141,13 @@ export default {
   },
   computed: {
     isDomain() { return pluginState.configScope === 'rule' },
+    effectiveEnabled() { return this.followingGlobal ? pluginState.sharedEnabled : this.enabled },
+    enabledRuleCount() {
+      if (!this.effectiveEnabled) return 0
+      if (this.followingGlobal) return countEnabled(pluginState.sharedConfig.rule_by_ip_items || [], pluginState.sharedConfig.rule_by_service_items || [])
+      return countEnabled(this.ipItems.filter(item => item.configured && item.value > 0), this.serviceItems)
+    },
+    blockRuleCount() { return this.effectiveEnabled ? countEnabled((this.followingGlobal ? pluginState.sharedConfig : pluginState.config).list_items || []) : 0 },
     redisConfigured() { return this.isDomain ? pluginState.sharedRedisConfigured : Boolean(pluginState.config?.redis?.service_name) },
     serviceRows() { return this.serviceItems.flatMap(rule => [{ rowId: rule.id, id: rule.id, rule }, ...rule.limit_keys.map((child, index) => ({ rowId: `${rule.id}-${index}`, id: '-', rule, child }))]) },
     draftTitle() { return this.draft?.target === 'ip' ? '编辑基础防护' : this.draft?.target?.includes('child') ? '编辑子规则' : '服务防护规则' },
@@ -253,6 +262,7 @@ h3{margin:0 0 16px;font-size:16px}h3 small{font-weight:400;color:#86909c;margin-
 :deep(.child-row .arco-table-td){background:#f7f8fa}
 .heading{justify-content:space-between}.heading h3{margin:0}.actions{justify-content:flex-end;margin-top:16px}
 .rule-section :deep(.arco-table-td .arco-switch){margin-left:auto}
+.status-alert strong{margin-right:24px}.status-alert span{margin-right:24px}
 .disabled{pointer-events:none;opacity:.55}
 @media(max-width:640px){.setting-row{grid-template-columns:1fr;gap:8px}.inline{flex-wrap:wrap}.inline>*{flex-basis:45%}}
 </style>
