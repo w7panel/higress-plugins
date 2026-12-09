@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { countEnabled, ipGroups, loadPluginState, persistPluginConfig, pluginState } from '../src/utils/plugin-config.js'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+import { clone, countEnabled, getPluginProps, ipGroups, loadPluginState, persistPluginConfig, pluginState } from '../src/utils/plugin-config.js'
 
 test('enabled rule counts include legacy rules and exclude disabled rules', () => {
   assert.equal(countEnabled([{ enabled: true }, { enabled: false }], [{}]), 2)
@@ -65,4 +67,60 @@ test('first domain rule activates the domain policy', async () => {
   pluginState.config = { ip_groups: [{ id: 'g1', name: 'own' }] }
   await persistPluginConfig({ list_items: [{ id: '10001' }] }, ['list_items'])
   assert.equal(enabled, true)
+})
+
+test('empty local domain keeps its selected switch state', async () => {
+  const saves = []
+  globalThis.window = { $wujie: { props: { savePluginConfig: async (config, enabled) => { saves.push({ config, enabled }) } } } }
+  pluginState.configScope = 'rule'
+  pluginState.config = { rule_name: 'local', protection_mode: 'block' }
+  pluginState.enabled = true
+  await persistPluginConfig({ rule_by_ip_items: [], rule_by_service_items: [] }, ['rule_by_ip_items', 'rule_by_service_items'])
+  pluginState.enabled = false
+  await persistPluginConfig({ rule_by_ip_items: [], rule_by_service_items: [] }, ['rule_by_ip_items', 'rule_by_service_items'])
+  await persistPluginConfig({ rule_by_ip_items: [{ id: '10001' }] }, ['rule_by_ip_items'])
+  assert.deepEqual(saves.map(save => save.enabled), [true, true, true])
+  assert.equal(saves[0].config.local_disabled, undefined)
+  assert.equal(saves[1].config.local_disabled, true)
+  assert.equal(saves[1].config.protection_mode, 'block')
+  assert.equal(saves[2].config.local_disabled, true)
+  assert.equal(pluginState.enabled, false)
+})
+
+test('legacy disabled rule follows global while explicit local disabled stays local', () => {
+  globalThis.window = { $wujie: { props: {
+    configScope: 'rule', pluginEnabled: false, pluginConfig: { rule_name: 'old', rule_by_ip_items: [{ id: '10001' }] }, globalPluginEnabled: true,
+  } } }
+  loadPluginState()
+  assert.equal(pluginState.followingGlobal, true)
+  assert.equal(pluginState.enabled, true)
+  assert.equal(pluginState.config.rule_by_ip_items, undefined)
+
+  window.$wujie.props.pluginEnabled = true
+  window.$wujie.props.pluginConfig = { rule_name: 'local', protection_mode: 'block', local_disabled: true }
+  loadPluginState()
+  assert.equal(pluginState.followingGlobal, false)
+  assert.equal(pluginState.enabled, false)
+})
+
+test('following global clears the Ingress override and local draft rules', async () => {
+  const script = readFileSync(new URL('../src/views/RateLimitView.vue', import.meta.url), 'utf8')
+    .match(/<script>([\s\S]*?)<\/script>/)[1]
+    .replace(/^import .+$/gm, '')
+    .replace('export default {', 'module.exports = {')
+  const module = { exports: {} }
+  runInNewContext(script, { module, pluginState, clone, getPluginProps, countEnabled, ipGroups, clientIpSource: () => '', IconPlus: {} })
+  let cleared = 0
+  globalThis.window = { $wujie: { props: { clearPluginRuleConfig: async () => { cleared += 1 } } } }
+  pluginState.config = { rule_name: 'own', rule_by_ip_items: [{ id: '10001' }] }
+  pluginState.sharedEnabled = true
+  pluginState.sharedProtectionMode = 'observe'
+  const view = { redisConfigured: true, followingGlobal: true, enabled: true, ipItems: [{ id: '10001', configured: true }], serviceItems: [{ id: '10002' }] }
+  await module.exports.methods.persistCurrent.call(view)
+  assert.equal(cleared, 1)
+  assert.equal(pluginState.followingGlobal, true)
+  assert.equal(pluginState.config.rule_name, 'own')
+  assert.equal(Object.keys(pluginState.config).length, 1)
+  assert.equal(view.ipItems.some(item => item.configured), false)
+  assert.equal(view.serviceItems.length, 0)
 })

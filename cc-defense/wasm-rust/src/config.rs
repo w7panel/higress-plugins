@@ -11,6 +11,7 @@ pub struct Config {
     #[serde(default)] pub list_items: Vec<ListRule>,
     #[serde(default)] pub ip_groups: Vec<IpGroup>,
     #[serde(default)] pub protection_mode: ProtectionMode,
+    #[serde(default)] pub local_disabled: bool,
     #[serde(default = "default_error_status_codes")] pub error_status_codes: Vec<u32>,
     #[serde(default = "default_ip_source")] pub ip_source: String,
     #[serde(default)] pub failure_mode: FailureMode,
@@ -240,9 +241,6 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
     if cfg.rule_name.trim().is_empty() || cfg.redis.service_name.trim().is_empty() {
         return Err("rule_name and redis.service_name are required".into());
     }
-    if cfg.rule_by_ip_items.is_empty() && cfg.rule_by_service_items.is_empty() && cfg.list_items.is_empty() {
-        return Err("at least one protection rule is required".into());
-    }
     if cfg.redis.service_port == 0 || cfg.redis.timeout == 0 {
         return Err("invalid Redis settings".into());
     }
@@ -430,6 +428,16 @@ mod tests {
         assert_eq!(route.ip_source, "from-remote-addr");
         assert!(route.list_items[0].rule.match_value("192.0.2.1", &route.ip_groups).is_some());
         assert!(route.list_items[1].rule.match_value("198.51.100.1", &route.ip_groups).is_some());
+    }
+    #[test]
+    fn enabled_route_can_have_zero_rules() {
+        let raw = br#"{"redis":{"service_name":"redis"},"_rules_":[{"_match_route_":["default/empty"],"rule_name":"empty","protection_mode":"block","rule_by_ip_items":[],"rule_by_service_items":[],"list_items":[]}]}"#;
+        let policies = parse_policies(raw).unwrap();
+        assert!(policies.default.is_none());
+        let route = &policies.routes["default/empty"];
+        assert!(route.rule_by_ip_items.is_empty());
+        assert!(route.rule_by_service_items.is_empty());
+        assert!(route.list_items.is_empty());
     }
     #[test]
     fn zero_penalty_disables_punishment() {

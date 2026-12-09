@@ -14,6 +14,10 @@ proxy_wasm::main! {{
 }}
 
 struct Policies { default: Option<Rc<Config>>, routes: HashMap<String, Rc<Config>> }
+fn select_config(policies: &Policies, route: Option<&str>) -> Option<Rc<Config>> {
+    route.and_then(|name| policies.routes.get(name)).or(policies.default.as_ref())
+        .filter(|cfg| !cfg.local_disabled).cloned()
+}
 struct Root { policies: Option<Rc<Policies>> }
 impl Context for Root {}
 impl RootContext for Root {
@@ -168,8 +172,7 @@ impl HttpContext for Stream {
     fn on_http_request_headers(&mut self, _: usize, _: bool) -> Action {
         let route = self.get_property(vec!["route_name"]).ok().flatten()
             .and_then(|bytes| String::from_utf8(bytes).ok());
-        self.config = self.policies.as_ref().and_then(|policies|
-            route.as_ref().and_then(|name| policies.routes.get(name)).or(policies.default.as_ref()).cloned());
+        self.config = self.policies.as_ref().and_then(|policies| select_config(policies, route.as_deref()));
         let Some(cfg) = self.config.as_ref() else { return Action::Continue };
         let path = self.get_http_request_header(":path").ok().flatten().unwrap_or_default();
         if path.split('?').next() == Some(challenge::VERIFY_PATH) {
@@ -540,6 +543,13 @@ pub extern "C" fn proxy_on_redis_call_response(_plugin_context_id: u32, callout_
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_disabled_route_does_not_fall_back_to_global() {
+        let parsed = config::parse_policies(br#"{"rule_name":"global","redis":{"service_name":"redis"},"rule_by_ip_items":[{"id":"10001","query_per_second":1}],"_rules_":[{"_match_route_":["default/local-off"],"rule_name":"local","local_disabled":true,"rule_by_ip_items":[]}]}"#).unwrap();
+        let policies = Policies { default: parsed.default.map(Rc::new), routes: parsed.routes.into_iter().map(|(name, cfg)| (name, Rc::new(cfg))).collect() };
+        assert!(select_config(&policies, Some("default/local-off")).is_none());
+        assert!(select_config(&policies, Some("default/other")).is_some());
+    }
     #[test]
     fn verification_cookie_follows_request_scheme() {
         assert!(!verification_cookie("signed", false, 60).contains("Secure"));

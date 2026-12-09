@@ -4,8 +4,9 @@
     <section class="settings">
       <h3>开关配置</h3>
       <div class="setting-row"><strong>防护开关</strong><div class="row"><a-switch v-model="enabled" :disabled="followingGlobal" checked-text="开启" unchecked-text="关闭" @change="save" />
-        <a-popconfirm v-if="isDomain" content="跟随全局会清除当前域名的 CC 规则，确定吗？" @ok="followingGlobal = true; save()">
-          <a-checkbox :model-value="followingGlobal" @change="value => { if (!value) { followingGlobal = false; save() } }">跟随全局</a-checkbox>
+        <a-checkbox v-if="isDomain && followingGlobal" :model-value="true" @change="followingGlobal = false; enabled = true; save()">跟随全局</a-checkbox>
+        <a-popconfirm v-else-if="isDomain" content="跟随全局会清除当前域名的 CC 规则，确定吗？" @ok="followingGlobal = true; save()">
+          <a-checkbox :model-value="false">跟随全局</a-checkbox>
         </a-popconfirm>
       </div></div>
       <div class="setting-row"><strong>防护模式</strong><a-radio-group class="choice-cards" v-model="mode" :disabled="followingGlobal || !enabled" @change="save">
@@ -87,7 +88,7 @@
 </template>
 
 <script>
-import { clientIpSource, clone, countEnabled, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { clientIpSource, clone, countEnabled, getPluginProps, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
 import { buildMatch, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
@@ -118,12 +119,13 @@ const threshold = item => {
 const selector = item => selectors.find(([name]) => Object.prototype.hasOwnProperty.call(item, name))?.[0] || 'limit_by_header'
 const ruleId = items => String(Math.max(10000, ...items.map(item => Number(item.id) || 0)) + 1)
 const basic = (id, period, value, penalty_seconds) => ({ id, enabled: false, period, value, penalty_seconds, action: 'block' })
+const defaultIpItems = () => [basic('10001', 'query_per_second', 20, 600), basic('10002', 'intercept_per_minute', 10, 1800), basic('10003', 'error_per_minute', 10, 600)]
 
 export default {
   components: { IconPlus },
   data() {
     const config = clone(pluginState.config)
-    const ipItems = [basic('10001', 'query_per_second', 20, 600), basic('10002', 'intercept_per_minute', 10, 1800), basic('10003', 'error_per_minute', 10, 600)]
+    const ipItems = defaultIpItems()
     ;(config.rule_by_ip_items || []).forEach(item => {
       const index = ipItems.findIndex(rule => rule.id === item.id)
       const rule = { ...(index < 0 ? basic(item.id || ruleId(ipItems), 'query_per_second', 0, 0) : ipItems[index]), ...threshold(item), ...item, id: item.id || ruleId(ipItems), enabled: item.enabled !== false, configured: true }
@@ -138,7 +140,7 @@ export default {
         limit_keys: (item.limit_keys || []).map(key => { const match = readMatch(type, key.key); return { key: key.key, matchMode: match.mode, matchValue: match.value, all: match.all, ...threshold(key) } }) }
     })
     serviceItems.forEach(item => { if (!item.id) item.id = ruleId([...ipItems, ...serviceItems.filter(other => other.id)]) })
-    const followingGlobal = pluginState.configScope === 'rule' && !config.rule_by_ip_items?.length && !config.rule_by_service_items?.length && !config.list_items?.length
+    const followingGlobal = pluginState.configScope === 'rule' && pluginState.followingGlobal
     return { enabled: followingGlobal ? pluginState.sharedEnabled : pluginState.enabled, followingGlobal, mode: followingGlobal ? pluginState.sharedProtectionMode : config.protection_mode || 'block',
       ipItems, serviceItems, draft: null, saving: false, pendingSave: false, saveError: '', basicColumns, serviceColumns, selectorOptions: selectorOptions.filter(item => !item.value.includes('consumer')), kindOptions, windows }
   },
@@ -222,12 +224,23 @@ export default {
       finally { this.saving = false }
     },
     async persistCurrent() {
-      if (!this.redisConfigured) throw new Error('请先在系统配置中设置 Redis')
       const config = clone(pluginState.config)
       delete config.global_rule; delete config.rule_items; delete config.show_limit_quota_header
       if (this.followingGlobal) {
-        delete config.rule_by_ip_items; delete config.rule_by_service_items; delete config.list_items; delete config.protection_mode
+        const clearPluginRuleConfig = getPluginProps().clearPluginRuleConfig
+        if (typeof clearPluginRuleConfig !== 'function') { this.followingGlobal = false; throw new Error('当前运行环境未提供 clearPluginRuleConfig') }
+        try { await clearPluginRuleConfig() }
+        catch (error) { this.followingGlobal = false; throw error }
+        pluginState.config = { rule_name: config.rule_name }
+        pluginState.enabled = pluginState.sharedEnabled
+        pluginState.followingGlobal = true
+        this.enabled = pluginState.sharedEnabled
+        this.mode = pluginState.sharedProtectionMode
+        this.ipItems = defaultIpItems()
+        this.serviceItems = []
+        return
       } else {
+        if (!this.redisConfigured) throw new Error('请先在系统配置中设置 Redis')
         config.protection_mode = this.mode
         const otherIds = new Set([...this.serviceItems, ...(config.list_items || [])].map(item => item.id))
         for (const item of this.ipItems.filter(item => item.configured && item.value > 0)) {
@@ -247,8 +260,9 @@ export default {
         !(this.isDomain ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.secret)) throw new Error('请先配置人机验证')
       const oldEnabled = pluginState.enabled
       try {
-        pluginState.enabled = this.enabled && !this.followingGlobal
+        pluginState.enabled = this.enabled
         await persistPluginConfig(config, ['rule_by_ip_items', 'rule_by_service_items', 'list_items', 'protection_mode'])
+        if (!this.followingGlobal) this.enabled = pluginState.enabled
       } catch (error) { pluginState.enabled = oldEnabled; throw error }
     },
   },

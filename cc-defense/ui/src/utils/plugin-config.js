@@ -16,6 +16,7 @@ export const pluginState = reactive({
   sharedEnabled: true,
   sharedProtectionMode: 'block',
   sharedConfig: {},
+  followingGlobal: false,
 })
 
 export function clone(value) {
@@ -50,10 +51,14 @@ function normalizePluginConfig(value) {
 
 export function loadPluginState() {
   const props = getPluginProps()
-  const pluginConfig = normalizePluginConfig(props.pluginConfig)
+  const followingGlobal = props.configScope === 'rule' && props.pluginEnabled === false
+  const pluginConfig = normalizePluginConfig(followingGlobal ? {} : props.pluginConfig)
   pluginState.config = pluginConfig
-  pluginState.enabled = props.pluginEnabled ?? props.pluginConfigEnabled ?? props.enabled ?? true
   pluginState.configScope = props.configScope === 'rule' ? 'rule' : 'global'
+  pluginState.followingGlobal = followingGlobal
+  pluginState.enabled = pluginState.configScope === 'rule'
+    ? (followingGlobal ? props.globalPluginEnabled !== false : pluginConfig.local_disabled !== true)
+    : props.pluginEnabled ?? props.pluginConfigEnabled ?? props.enabled ?? true
   pluginState.pluginId = typeof props.pluginId === 'string' ? props.pluginId : ''
   pluginState.namespace = typeof props.namespace === 'string' ? props.namespace : ''
   pluginState.ingressName = typeof props.ingressName === 'string' ? props.ingressName : ''
@@ -104,13 +109,18 @@ export function persistPluginConfig(config, keys) {
   }
   const hasRules = Boolean(saved.rule_by_ip_items?.length || saved.rule_by_service_items?.length || saved.list_items?.length)
   const hadRules = Boolean(pluginState.config.rule_by_ip_items?.length || pluginState.config.rule_by_service_items?.length || pluginState.config.list_items?.length)
-  const enabled = scope === 'rule' ? hasRules && (requestedEnabled || !hadRules) : requestedEnabled
-  try { await Promise.resolve(savePluginConfig(saved, enabled)) }
+  const enabled = scope === 'rule' ? requestedEnabled || (hasRules && !hadRules && pluginState.config.local_disabled !== true) : requestedEnabled
+  if (scope === 'rule') {
+    if (enabled) delete saved.local_disabled
+    else saved.local_disabled = true
+  }
+  try { await Promise.resolve(savePluginConfig(saved, scope === 'rule' ? true : enabled)) }
   catch (error) {
     if (!/409|has been modified/i.test(error?.message || '') && error?.response?.status !== 409) throw error
-    await Promise.resolve(savePluginConfig(saved, enabled))
+    await Promise.resolve(savePluginConfig(saved, scope === 'rule' ? true : enabled))
   }
   pluginState.enabled = enabled
+  pluginState.followingGlobal = false
   pluginState.config = saved
   return pluginState.config
   })
