@@ -14,7 +14,7 @@
 
 `protection_mode: observe` 只记录触发日志、输出 `X-RateLimit-Limit` 和 `X-RateLimit-Remaining` 响应头，放行请求；`block` 执行规则动作。日志中的 `rule_id` 与规则配置 ID 一致，`rule_detail` 提供触发详情。
 
-人机验证配置为 `challenge: {"level":"basic|click|slider","ttl_seconds":1800,"secret":"至少 32 字节的共享密钥"}`。MicroApp 首次保存时产生随机密钥。网关通过一次性挑战值和签名 Cookie 放行；Redis 故障按 `failure_mode` 处理。
+人机验证配置为 `challenge: {"protocol":"cap","level":"basic|click","ttl_seconds":1800,"secret":"至少 32 字节的共享密钥"}`。旧验证配置已废弃，必须在 MicroApp 的“人机验证”页面重新保存。无交互模式自动求解，点击模式由访客按按钮后求解。网关内置官方 Cap Widget 的 `challenge/redeem` 协议、HashWX 和浏览器环境检查；挑战与兑换状态由 Redis 保证一次性，兑换成功后由现有 `verify` 路径设置 `w7_cc_verified` Cookie 并跳回原路径。验证失败和 Redis 故障均不发放 Cookie。Cap 与 HashWX 的来源、许可证和源码位置见 `wasm-rust/assets/CAP-PROTOCOL-SOURCE.md`。
 
 ## 构建
 

@@ -113,7 +113,7 @@ export default {
     },
     async persistCurrent() {
       if (this.items.some(item => item.action === 'challenge') &&
-        !(pluginState.configScope === 'rule' ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.secret)) {
+        !(pluginState.configScope === 'rule' ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.protocol === 'cap' && pluginState.config.challenge.secret)) {
         throw new Error('请先配置人机验证')
       }
       for (const [index, item] of this.items.entries()) {

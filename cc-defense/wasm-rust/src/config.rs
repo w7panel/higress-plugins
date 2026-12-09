@@ -175,6 +175,7 @@ pub enum ListAction { Allow, Block, Challenge }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Challenge {
     #[serde(default)] pub level: ChallengeLevel,
+    #[serde(default)] pub protocol: String,
     #[serde(default = "default_challenge_ttl")] pub ttl_seconds: u64,
     #[serde(default)] pub secret: String,
 }
@@ -182,12 +183,18 @@ pub struct Challenge {
 fn default_challenge_ttl() -> u64 { 1800 }
 
 impl Default for Challenge {
-    fn default() -> Self { Self { level: ChallengeLevel::default(), ttl_seconds: default_challenge_ttl(), secret: String::new() } }
+    fn default() -> Self { Self { level: ChallengeLevel::default(), protocol: String::new(), ttl_seconds: default_challenge_ttl(), secret: String::new() } }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ChallengeLevel { Basic, Click, #[default] Slider }
+pub enum ChallengeLevel { Basic, Click, #[default] #[serde(other)] Legacy }
+
+impl Challenge {
+    pub fn ready(&self) -> bool {
+        self.protocol == "cap" && self.secret.len() >= 32 && !matches!(self.level, ChallengeLevel::Legacy)
+    }
+}
 
 pub fn parse(bytes: &[u8]) -> Result<Config, String> {
     let value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;

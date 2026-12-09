@@ -16,6 +16,8 @@ build-ui:
 build-image:
 	@test -n "$(VERSION)" || { echo 'Set VERSION=x.y.z' >&2; exit 2; }
 	cd wasm-rust && mise exec rust@1.99.1 -- cargo build --locked --release --target wasm32-wasip1
+	cp wasm-rust/assets/CAP-LICENSE.txt wasm-rust/assets/HASHWX-LICENSE.txt wasm-rust/assets/CAP-PROTOCOL-SOURCE.md wasm-rust/assets/hashwx-source.tar.gz wasm-rust/target/wasm32-wasip1/release/
+	cp wasm-rust/target/wasm32-wasip1/release/cc_defense.wasm wasm-rust/target/wasm32-wasip1/release/plugin.wasm
 	docker build -f wasm-rust/Dockerfile -t $(IMAGE):cc-defense-$(VERSION) wasm-rust/target/wasm32-wasip1/release
 	docker push $(IMAGE):cc-defense-$(VERSION)
 

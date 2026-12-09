@@ -257,7 +257,7 @@ export default {
       }
       if (!this.followingGlobal && this.mode !== 'observe' &&
         (this.ipItems.some(item => item.enabled && item.action === 'challenge') || this.serviceItems.some(item => item.enabled && item.action === 'challenge')) &&
-        !(this.isDomain ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.secret)) throw new Error('请先配置人机验证')
+        !(this.isDomain ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.protocol === 'cap' && pluginState.config.challenge.secret)) throw new Error('请先配置人机验证')
       const oldEnabled = pluginState.enabled
       try {
         pluginState.enabled = this.enabled

@@ -65,7 +65,9 @@ export function loadPluginState() {
   pluginState.domain = typeof props.domain === 'string' ? props.domain : ''
   pluginState.path = typeof props.path === 'string' ? props.path : ''
   pluginState.sharedRedisConfigured = props.sharedRedisConfigured ?? Boolean(props.globalPluginConfig?.redis?.service_name)
-  pluginState.sharedChallengeConfigured = props.sharedChallengeConfigured ?? Boolean(props.globalPluginConfig?.challenge?.secret)
+  pluginState.sharedChallengeConfigured = props.globalPluginConfig
+    ? Boolean(props.globalPluginConfig.challenge?.protocol === 'cap' && props.globalPluginConfig.challenge.secret)
+    : props.sharedChallengeConfigured ?? false
   pluginState.sharedIpSource = props.globalPluginConfig?.ip_source || 'from-header-x-forwarded-for'
   pluginState.sharedIpGroups = props.globalPluginConfig?.ip_groups || []
   pluginState.sharedEnabled = props.globalPluginEnabled !== false && props.globalPluginConfig?.local_disabled !== true

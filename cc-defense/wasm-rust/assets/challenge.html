@@ -1,25 +1,284 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>人机验证</title>
-<style>body{font:16px system-ui,sans-serif;max-width:440px;margin:12vh auto;padding:24px;color:#17212f}main{padding:28px;border:1px solid #d8e0e9;border-radius:12px}img{display:block;width:240px;height:80px;margin-bottom:12px}input{display:block;width:240px;margin-bottom:12px}</style>
-<main><h1>人机验证</h1><div id="widget"></div><p id="error" role="alert"></p></main>
-<script>
-const token=__TOKEN__,path=__PATH__,level=__LEVEL__,picture=__IMAGE__;
-let busy=false;
-async function submit(proof){if(busy)return;busy=true;try{const response=await fetch('/.well-known/cc-defense/verify',{method:'POST',headers:{'x-w7-cc-token':token,'x-w7-cc-proof':proof,'x-w7-cc-path':path},credentials:'same-origin'});if(response.ok)location.replace(path);else throw Error('验证未通过')}catch(error){document.getElementById('error').textContent=error.message;busy=false}}
-const widget=document.getElementById('widget');
-if(level==='basic'){
-  widget.textContent='正在检查浏览器环境，请稍候…';
-  const id=token.split('.')[0];let proof=0;
-  for(;proof<=1000000;proof++){let hash=2166136261;const value=id+'.'+proof;for(let i=0;i<value.length;i++)hash=Math.imul(hash^value.charCodeAt(i),16777619)>>>0;if((hash&4095)===0)break}
-  if(proof<=1000000)submit(String(proof));else document.getElementById('error').textContent='验证失败，请刷新页面';
-}else{
-  const prompt=document.createElement('p');prompt.textContent=level==='click'?'点击图中缺口的中心':'将滑块移到图中缺口的中心';widget.append(prompt);
-  const image=document.createElement('img');image.id='picture';image.alt='带缺口的验证图片';image.src='data:image/bmp;base64,'+picture;widget.append(image);
-  if(level==='click')image.addEventListener('click',e=>{const box=e.currentTarget.getBoundingClientRect();submit(String(Math.round((e.clientX-box.left)*240/box.width)))});
-  else{const slider=document.createElement('input');slider.id='slider';slider.type='range';slider.min='0';slider.max='239';slider.value='0';slider.setAttribute('aria-label','缺口位置');widget.append(slider);const button=document.createElement('button');button.type='button';button.textContent='提交验证';button.addEventListener('click',()=>submit(slider.value));widget.append(button)}
-}
-</script>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>安全检测</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: linear-gradient(160deg, #f0f5ff 0%, #e8f0fe 40%, #f7f9fc 100%);
+      color: #1d2129;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* 背景装饰圆 */
+    body::before {
+      content: "";
+      position: absolute;
+      width: 480px;
+      height: 480px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(22, 93, 255, 0.08) 0%, transparent 70%);
+      top: -120px;
+      right: -80px;
+      pointer-events: none;
+    }
+
+    body::after {
+      content: "";
+      position: absolute;
+      width: 360px;
+      height: 360px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(22, 93, 255, 0.06) 0%, transparent 70%);
+      bottom: -80px;
+      left: -60px;
+      pointer-events: none;
+    }
+
+    .container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 40px 24px;
+      position: relative;
+      z-index: 1;
+      max-width: 480px;
+      width: 100%;
+    }
+
+    .icon-wrapper {
+      width: 120px;
+      height: 120px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 32px;
+      position: relative;
+    }
+
+    .icon-wrapper::before {
+      content: "";
+      position: absolute;
+      inset: -12px;
+      border-radius: 50%;
+      background: rgba(22, 93, 255, 0.08);
+      animation: pulse 2.4s ease-in-out infinite;
+    }
+
+    .icon-wrapper svg {
+      width: 88px;
+      height: 88px;
+      color: #165DFF;
+      position: relative;
+      z-index: 1;
+      filter: drop-shadow(0 4px 12px rgba(22, 93, 255, 0.25));
+    }
+
+    @keyframes pulse {
+      0%, 100% {
+        transform: scale(1);
+        opacity: 0.7;
+      }
+      50% {
+        transform: scale(1.12);
+        opacity: 1;
+      }
+    }
+
+    h1 {
+      font-size: 24px;
+      font-weight: 600;
+      color: #1d2129;
+      margin-bottom: 12px;
+      letter-spacing: 0.5px;
+    }
+
+    .desc {
+      font-size: 15px;
+      color: #4e5969;
+      line-height: 1.6;
+      margin-bottom: 36px;
+    }
+
+    .status-bar {
+      width: 100%;
+      max-width: 280px;
+      height: 4px;
+      background: #e5e6eb;
+      border-radius: 2px;
+      overflow: hidden;
+      margin-bottom: 16px;
+    }
+
+    .status-bar-inner {
+      height: 100%;
+      width: 65%;
+      background: linear-gradient(90deg, #165DFF, #4080ff);
+      border-radius: 2px;
+      animation: progress 2.2s ease-in-out infinite;
+    }
+
+    @keyframes progress {
+      0% {
+        width: 20%;
+        margin-left: 0;
+      }
+      50% {
+        width: 55%;
+        margin-left: 20%;
+      }
+      100% {
+        width: 20%;
+        margin-left: 80%;
+      }
+    }
+
+    .status-text {
+      font-size: 13px;
+      color: #86909c;
+      margin-bottom: 8px;
+    }
+
+    .verify-button {
+      display: none;
+      width: 280px;
+      max-width: 100%;
+      border: 0;
+      border-radius: 8px;
+      background: #165DFF;
+      color: white;
+      font: inherit;
+      font-weight: 600;
+      padding: 12px 20px;
+      margin-bottom: 16px;
+      cursor: pointer;
+    }
+
+    .verify-button:disabled { opacity: 0.65; cursor: wait; }
+    .error { min-height: 20px; color: #c72b2b; font-size: 13px; }
+
+    .footer {
+      position: absolute;
+      bottom: 28px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 12px;
+      color: #86909c;
+      z-index: 1;
+    }
+
+    .footer a {
+      color: #86909c;
+      text-decoration: none;
+      font-weight: 500;
+      transition: color 0.2s;
+    }
+
+    .footer a:hover {
+      color: #165DFF;
+      text-decoration: underline;
+    }
+
+    /* 响应式微调 */
+    @media (max-width: 480px) {
+      .icon-wrapper {
+        width: 100px;
+        height: 100px;
+      }
+      .icon-wrapper svg {
+        width: 72px;
+        height: 72px;
+      }
+      h1 {
+        font-size: 20px;
+      }
+      .desc {
+        font-size: 14px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="icon-wrapper">
+      <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter">
+        <path d="M24 6c7 4 16 5 16 5v15s-2 12-16 16.027C10 38 8 26 8 26V11s9-1 16-5Z"></path>
+        <path d="M17.5 16v15"></path>
+        <path d="M23.5 16v15 M23.5 18 h4.5 a 4 4 0 0 1 0 8 h-4.5"></path>
+      </svg>
+    </div>
+
+    <h1>安全检测中</h1>
+    <p class="desc">检测通过后将自动跳转，请稍候…</p>
+
+    <div class="status-bar">
+      <div class="status-bar-inner"></div>
+    </div>
+    <button class="verify-button" type="button" id="verify-button">点击开始验证</button>
+    <p class="status-text">正在验证请求合法性</p>
+    <p class="error" id="error" role="alert"></p>
+  </div>
+
+  <div class="footer">
+    安全能力由 <a href="https://w7panel.com" target="_blank" rel="noopener">微擎面板</a> 驱动
+  </div>
+  <script>
+    window.CAP_CUSTOM_WASM_URL = '/.well-known/cc-defense/cap/cap_wasm_bg.wasm';
+    window.CAP_CUSTOM_HASHWX_URL = '/.well-known/cc-defense/cap/hashwx.wasm';
+  </script>
+  <script src="/.well-known/cc-defense/cap/cap.min.js"></script>
+  <script>
+    const level = __LEVEL__;
+    const path = __PATH__;
+    const progress = document.querySelector('.status-bar');
+    const button = document.getElementById('verify-button');
+    const status = document.querySelector('.status-text');
+    const error = document.getElementById('error');
+    if (level === 'click') { progress.style.display = 'none'; button.style.display = 'block'; status.textContent = '请点击按钮完成安全验证'; }
+    const cap = typeof window.Cap === 'function' ? new window.Cap({ apiEndpoint: '/.well-known/cc-defense/cap/' }) : null;
+    let busy = false;
+    async function solve() {
+      if (busy) return;
+      busy = true;
+      button.disabled = true;
+      error.textContent = '';
+      status.textContent = '正在验证请求合法性';
+      try {
+        if (!cap) throw new Error('验证组件加载失败，请刷新页面');
+        const result = await cap.solve();
+        if (!result.success || !result.token) throw new Error('验证未通过');
+        const response = await fetch('/.well-known/cc-defense/verify', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'x-w7-cc-token': result.token, 'x-w7-cc-path': path }
+        });
+        if (!response.ok) throw new Error('验证未通过');
+        location.replace(path);
+      } catch (reason) {
+        error.textContent = reason?.message || '验证失败，请重试';
+        status.textContent = '验证失败，请重试';
+        busy = false;
+        button.disabled = false;
+        cap?.reset();
+      }
+    }
+    button.addEventListener('click', solve);
+    if (level === 'basic') solve();
+  </script>
+</body>
 </html>

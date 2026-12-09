@@ -1,2 +1,2 @@
 FROM scratch
-COPY cc_defense.wasm /plugin.wasm
+COPY plugin.wasm CAP-LICENSE.txt HASHWX-LICENSE.txt CAP-PROTOCOL-SOURCE.md hashwx-source.tar.gz /

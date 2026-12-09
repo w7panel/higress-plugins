@@ -1,6 +1,9 @@
 mod config;
 mod ip_region;
 mod challenge;
+mod cap_hashwx;
+mod cap_instrumentation;
+mod cap_protocol;
 
 use config::{Action as RuleAction, Config, CounterKind, FailureMode, ListAction, ProtectionMode};
 use proxy_wasm::{hostcalls, traits::{Context, HttpContext, RootContext}, types::{Action, BufferType, ContextType, LogLevel}};
@@ -45,40 +48,85 @@ impl RootContext for Root {
         }
     }
     fn create_http_context(&self, context_id: u32) -> Option<Box<dyn HttpContext>> {
-        Some(Box::new(Stream { context_id, policies: self.policies.clone(), config: None, whitelisted: false }))
+        Some(Box::new(Stream { context_id, policies: self.policies.clone(), config: None, whitelisted: false, cap_redeem: false, cap_body: Vec::new(), cap_last_chunk: Vec::new() }))
     }
 }
 
-struct Stream { context_id: u32, policies: Option<Rc<Policies>>, config: Option<Rc<Config>>, whitelisted: bool }
+struct Stream { context_id: u32, policies: Option<Rc<Policies>>, config: Option<Rc<Config>>, whitelisted: bool, cap_redeem: bool, cap_body: Vec<u8>, cap_last_chunk: Vec<u8> }
 impl Context for Stream {}
 
 #[derive(Clone)]
 struct Match { key: String, rule_id: String, detail: String, count: u64, window: u64, penalty: u64, action: RuleAction, probe: bool, stop: bool }
 
 impl Stream {
+    fn cap_challenge(&self, cfg: &Rc<Config>) -> Action {
+        let ip = self.source_ip(); let agent = self.user_agent();
+        let now_ms = self.now().unwrap_or(0).saturating_mul(1000);
+        let (id, response, state) = match cap_protocol::mint(&cfg.challenge.secret, &ip, &agent, now_ms) {
+            Ok(value) => value,
+            Err(error) => {
+                hostcalls::log(LogLevel::Error, &format!("Cap challenge mint failed: {error}")).ok();
+                send_json(503, &json!({"error":"challenge_unavailable"})); return Action::Pause;
+            }
+        };
+        let key = cap_key(cfg, &id);
+        let query = resp_command(&["SET".into(), key, state.to_string(), "NX".into(), "EX".into(), cap_protocol::CHALLENGE_TTL.to_string()]);
+        match redis_call(&cluster_name(cfg), &query) {
+            Ok(callout) => { CAP_PENDING.with(|calls| { calls.borrow_mut().insert(callout, CapPending::Issue { context_id: self.context_id, response }); }); },
+            Err(error) => {
+                hostcalls::log(LogLevel::Error, &format!("Cap challenge Redis failed: {error}")).ok();
+                send_json(503, &json!({"error":"challenge_unavailable"}));
+            }
+        }
+        Action::Pause
+    }
+    fn cap_redeem_request(&self, cfg: &Rc<Config>, bytes: &[u8]) -> Action {
+        let body: serde_json::Value = match serde_json::from_slice(bytes) {
+            Ok(value) => value,
+            Err(error) => {
+                hostcalls::log(LogLevel::Warn, &format!("Cap redeem invalid JSON: {error}")).ok();
+                send_json(400, &json!({"success":false,"error":"invalid_request"})); return Action::Pause;
+            }
+        };
+        let ip = self.source_ip(); let agent = self.user_agent();
+        let now_ms = self.now().unwrap_or(0).saturating_mul(1000);
+        let token = body["token"].as_str().unwrap_or_default();
+        let Some(id) = cap_protocol::challenge_id(&cfg.challenge.secret, token, &ip, &agent, now_ms) else {
+            send_json(403, &json!({"success":false,"error":"invalid_token"})); return Action::Pause;
+        };
+        let key = cap_key(cfg, &id);
+        let query = resp_command(&["EVAL".into(), "local v=redis.call('GET',KEYS[1]); if v then redis.call('DEL',KEYS[1]) end; return v".into(), "1".into(), key]);
+        match redis_call(&cluster_name(cfg), &query) {
+            Ok(callout) => { CAP_PENDING.with(|calls| { calls.borrow_mut().insert(callout, CapPending::Redeem {
+                context_id: self.context_id, config: Rc::clone(cfg), body, ip, agent, now_ms,
+            }); }); },
+            Err(error) => {
+                hostcalls::log(LogLevel::Error, &format!("Cap redeem Redis failed: {error}")).ok();
+                send_json(503, &json!({"success":false,"error":"verification_unavailable"}));
+            }
+        }
+        Action::Pause
+    }
     fn verify_request(&self, cfg: &Rc<Config>) -> Action {
         let token = self.get_http_request_header("x-w7-cc-token").ok().flatten().unwrap_or_default();
-        let proof = self.get_http_request_header("x-w7-cc-proof").ok().flatten().unwrap_or_default();
         let path = self.get_http_request_header("x-w7-cc-path").ok().flatten().unwrap_or_default();
         let ip = self.source_ip(); let agent = self.user_agent(); let now = self.now().unwrap_or(0);
         let scheme = self.get_http_request_header("x-forwarded-proto").ok().flatten()
             .or_else(|| self.get_http_request_header(":scheme").ok().flatten());
         let secure = scheme.as_deref() == Some("https");
-        let checked = challenge::check_nonce(&token, &cfg.challenge.secret, &ip, &agent, now);
-        let Some((id, target)) = checked else {
+        let Some(id) = cfg.challenge.ready().then(|| cap_protocol::grant_id(&cfg.challenge.secret, &token, &ip, &agent, now * 1000)).flatten() else {
             hostcalls::send_http_response(403, vec![], Some(b"Invalid challenge")).ok(); return Action::Pause;
         };
         if !challenge::safe_path(&path) {
             hostcalls::send_http_response(403, vec![], Some(b"Invalid challenge")).ok(); return Action::Pause;
         }
-        let proof_valid = challenge::proof_valid(&cfg.challenge.level, &proof, target, id);
         let key = format!("higress-cluster-key-rate-limit:{{{}}}:nonce:{}",
             hex::encode(Sha256::digest(cfg.rule_name.as_bytes())), id);
         let query = resp_command(&["EVAL".into(), NONCE_SCRIPT.into(), "1".into(), key]);
         match redis_call(&cluster_name(cfg), &query) {
             Ok(callout) => {
                 VERIFY_PENDING.with(|pending| { pending.borrow_mut().insert(callout, VerifyPending {
-                    context_id: self.context_id, config: Rc::clone(cfg), ip, agent, path, secure, proof_valid,
+                    context_id: self.context_id, config: Rc::clone(cfg), ip, agent, path, secure,
                 }); });
             },
             Err(_) => { hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok(); }
@@ -175,6 +223,30 @@ impl HttpContext for Stream {
         self.config = self.policies.as_ref().and_then(|policies| select_config(policies, route.as_deref()));
         let Some(cfg) = self.config.as_ref() else { return Action::Continue };
         let path = self.get_http_request_header(":path").ok().flatten().unwrap_or_default();
+        let pathname = path.split('?').next().unwrap_or_default();
+        let method = self.get_http_request_header(":method").ok().flatten().unwrap_or_default();
+        if pathname.starts_with(cap_protocol::PREFIX) {
+            if !cfg.challenge.ready() {
+                send_json(503, &json!({"error":"challenge_not_configured"})); return Action::Pause;
+            }
+            match (method.as_str(), pathname) {
+                ("GET", cap_protocol::WIDGET_PATH) => {
+                    hostcalls::send_http_response(200, vec![("content-type", "text/javascript; charset=utf-8"), ("cache-control", "public, max-age=3600")], Some(include_bytes!("../assets/cap.min.js"))).ok();
+                },
+                ("GET", cap_protocol::HASHWX_PATH) => {
+                    hostcalls::send_http_response(200, vec![("content-type", "application/wasm"), ("cache-control", "public, max-age=3600")], Some(include_bytes!("../assets/hashwx.wasm"))).ok();
+                },
+                ("GET", cap_protocol::WASM_PATH) => {
+                    hostcalls::send_http_response(200, vec![("content-type", "application/wasm"), ("cache-control", "public, max-age=3600")], Some(include_bytes!("../assets/cap_wasm_bg.wasm"))).ok();
+                },
+                ("POST", cap_protocol::CHALLENGE_PATH) if !path.contains("wasm=0") => return self.cap_challenge(cfg),
+                ("POST", cap_protocol::REDEEM_PATH) => {
+                    self.cap_redeem = true; return Action::Continue;
+                },
+                _ => send_json(405, &json!({"error":"unsupported_endpoint"})),
+            }
+            return Action::Pause;
+        }
         if path.split('?').next() == Some(challenge::VERIFY_PATH) {
             if self.get_http_request_header(":method").ok().flatten().as_deref() != Some("POST") {
                 hostcalls::send_http_response(405, vec![], Some(b"Method Not Allowed")).ok();
@@ -203,11 +275,10 @@ impl HttpContext for Stream {
                     return Action::Continue;
                 }
                 let body = if challenged {
-                    let Some(nonce) = challenge::issue_nonce(&cfg.challenge.secret, &ip, &agent, now) else {
-                        hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok(); return Action::Pause;
-                    };
-                    let target = challenge::check_nonce(&nonce, &cfg.challenge.secret, &ip, &agent, now).map(|(_, target)| target).unwrap_or(0);
-                    challenge::page(&cfg.challenge.level, &nonce, &path, target)
+                    if !cfg.challenge.ready() {
+                        hostcalls::send_http_response(503, vec![], Some(b"Challenge configuration required")).ok(); return Action::Pause;
+                    }
+                    challenge::page(&cfg.challenge.level, &path)
                 } else { include_str!("../assets/blocked.html").to_owned() };
                 count_ip_event(cfg, &self.rule_ip(&cfg.ip_source), Some(403), true);
                 LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(self.context_id); });
@@ -247,7 +318,7 @@ impl HttpContext for Stream {
         match redis_call(&cluster, &query) {
             Ok(callout) => {
                 PENDING.with(|pending| { pending.borrow_mut().insert(callout, Pending {
-                    context_id: self.context_id, config: Rc::clone(cfg), matches, cookie_valid, ip, log_ip, counter_ip, agent,
+                    context_id: self.context_id, config: Rc::clone(cfg), matches, cookie_valid, log_ip, counter_ip,
                     path, authority, method, route_namespace,
                 }); });
                 Action::Pause
@@ -260,6 +331,28 @@ impl HttpContext for Stream {
                 } else { Action::Continue }
             }
         }
+    }
+    fn on_http_request_body(&mut self, size: usize, end_of_stream: bool) -> Action {
+        if !self.cap_redeem { return Action::Continue; }
+        let Some(chunk) = self.get_http_request_body(0, size).ok().flatten() else {
+            hostcalls::log(LogLevel::Warn, &format!("Cap redeem body unavailable: size={size}")).ok();
+            send_json(400, &json!({"success":false,"error":"invalid_request"})); return Action::Pause;
+        };
+        if chunk != self.cap_last_chunk {
+            if chunk.starts_with(&self.cap_body) {
+                self.cap_body = chunk.clone();
+            } else {
+                self.cap_body.extend_from_slice(&chunk);
+            }
+            self.cap_last_chunk = chunk;
+        }
+        if self.cap_body.len() > 131_072 {
+            send_json(413, &json!({"success":false,"error":"request_too_large"})); return Action::Pause;
+        }
+        if !end_of_stream { return Action::Pause; }
+        let Some(cfg) = self.config.as_ref() else { return Action::Continue };
+        let body = std::mem::take(&mut self.cap_body);
+        self.cap_redeem_request(cfg, &body)
     }
     fn on_http_response_headers(&mut self, _: usize, _: bool) -> Action {
         let local_response = LOCAL_RESPONSE.with(|responses| responses.borrow_mut().remove(&self.context_id));
@@ -288,8 +381,21 @@ impl HttpContext for Stream {
 }
 
 struct Pending { context_id: u32, config: Rc<Config>, matches: Vec<Match>, cookie_valid: bool,
-    ip: String, log_ip: String, counter_ip: String, agent: String, path: String, authority: String, method: String, route_namespace: String }
-struct VerifyPending { context_id: u32, config: Rc<Config>, ip: String, agent: String, path: String, secure: bool, proof_valid: bool }
+    log_ip: String, counter_ip: String, path: String, authority: String, method: String, route_namespace: String }
+struct VerifyPending { context_id: u32, config: Rc<Config>, ip: String, agent: String, path: String, secure: bool }
+enum CapPending {
+    Issue { context_id: u32, response: serde_json::Value },
+    Redeem { context_id: u32, config: Rc<Config>, body: serde_json::Value, ip: String, agent: String, now_ms: u64 },
+}
+
+fn cap_key(cfg: &Config, id: &str) -> String {
+    format!("higress-cluster-key-rate-limit:{{{}}}:cap:{id}", hex::encode(Sha256::digest(cfg.rule_name.as_bytes())))
+}
+
+fn send_json(status: u32, value: &serde_json::Value) {
+    let body = value.to_string();
+    hostcalls::send_http_response(status, vec![("content-type", "application/json; charset=utf-8"), ("cache-control", "no-store")], Some(body.as_bytes())).ok();
+}
 
 fn verification_cookie(token: &str, secure: bool, ttl: u64) -> String {
     format!("{}={token}; Path=/; Max-Age={ttl}; HttpOnly; SameSite=Lax{}",
@@ -298,6 +404,7 @@ fn verification_cookie(token: &str, secure: bool, ttl: u64) -> String {
 thread_local! {
     static PENDING: RefCell<HashMap<u32, Pending>> = RefCell::new(HashMap::new());
     static VERIFY_PENDING: RefCell<HashMap<u32, VerifyPending>> = RefCell::new(HashMap::new());
+    static CAP_PENDING: RefCell<HashMap<u32, CapPending>> = RefCell::new(HashMap::new());
     static QUOTA: RefCell<HashMap<u32, (i64, i64)>> = RefCell::new(HashMap::new());
     static LOCAL_RESPONSE: RefCell<HashSet<u32>> = RefCell::new(HashSet::new());
 }
@@ -437,7 +544,7 @@ fn count_ip_event(cfg: &Config, ip: &str, status: Option<u32>, intercepted: bool
 }
 
 #[derive(Debug, PartialEq)]
-enum Resp { Array(Vec<Resp>), Int(i64), Text(String), Error(String) }
+enum Resp { Array(Vec<Resp>), Int(i64), Text(String), Null, Error(String) }
 fn parse_resp(input: &[u8]) -> Result<(Resp, usize), String> {
     let Some(end) = input.windows(2).position(|w| w == b"\r\n") else { return Err("short RESP line".into()) };
     if input.is_empty() { return Err("empty RESP".into()); }
@@ -447,6 +554,15 @@ fn parse_resp(input: &[u8]) -> Result<(Resp, usize), String> {
         b':' => Ok((Resp::Int(line.parse().map_err(|_| "bad RESP integer")?), pos)),
         b'+' => Ok((Resp::Text(line.into()), pos)),
         b'-' => Ok((Resp::Error(line.into()), pos)),
+        b'$' => {
+            let length: i64 = line.parse().map_err(|_| "bad RESP bulk length")?;
+            if length == -1 { return Ok((Resp::Null, pos)); }
+            if !(0..=131_072).contains(&length) { return Err("RESP bulk too large".into()); }
+            let end = pos + length as usize;
+            if input.get(end..end+2) != Some(b"\r\n") { return Err("short RESP bulk".into()); }
+            let value = std::str::from_utf8(&input[pos..end]).map_err(|error| error.to_string())?;
+            Ok((Resp::Text(value.to_owned()), end+2))
+        },
         b'*' => {
             let count: usize = line.parse().map_err(|_| "bad RESP array count")?;
             if count > 1000 { return Err("RESP array too large".into()); }
@@ -470,11 +586,42 @@ fn redis_response(size: usize) -> Result<Vec<u8>, u32> {
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub extern "C" fn proxy_on_redis_call_response(_plugin_context_id: u32, callout_id: u32, status: i32, size: usize) {
+    if let Some(pending) = CAP_PENDING.with(|calls| calls.borrow_mut().remove(&callout_id)) {
+        let context_id = match &pending { CapPending::Issue { context_id, .. } | CapPending::Redeem { context_id, .. } => *context_id };
+        if hostcalls::set_effective_context(context_id).is_err() { return; }
+        let reply = if status == 0 { redis_response(size).ok().and_then(|bytes| parse_resp(&bytes).ok()).map(|(reply, _)| reply) } else { None };
+        match pending {
+            CapPending::Issue { response, .. } => {
+                if reply == Some(Resp::Text("OK".into())) { send_json(200, &response); }
+                else { send_json(503, &json!({"error":"challenge_unavailable"})); }
+            },
+            CapPending::Redeem { config, body, ip, agent, now_ms, .. } => {
+                match reply {
+                    Some(Resp::Text(state)) => {
+                        let result = serde_json::from_str::<serde_json::Value>(&state)
+                            .map_err(|error| error.to_string())
+                            .and_then(|state| cap_protocol::redeem(&config.challenge.secret, body["token"].as_str().unwrap_or_default(), &body, &state, &ip, &agent, now_ms));
+                        match result {
+                            Ok(Some(value)) => send_json(200, &value),
+                            Ok(None) => send_json(403, &json!({"success":false,"error":"invalid_solution"})),
+                            Err(error) => {
+                                hostcalls::log(LogLevel::Error, &format!("Cap redeem failed: {error}")).ok();
+                                send_json(503, &json!({"success":false,"error":"verification_unavailable"}));
+                            },
+                        }
+                    },
+                    Some(Resp::Null) => send_json(403, &json!({"success":false,"error":"expired_or_redeemed"})),
+                    _ => send_json(503, &json!({"success":false,"error":"verification_unavailable"})),
+                }
+            },
+        }
+        return;
+    }
     if let Some(pending) = VERIFY_PENDING.with(|calls| calls.borrow_mut().remove(&callout_id)) {
         if hostcalls::set_effective_context(pending.context_id).is_err() { return; }
         let accepted = status == 0 && redis_response(size).ok().and_then(|bytes| parse_resp(&bytes).ok())
             .is_some_and(|(reply, _)| reply == Resp::Int(1));
-        if !accepted || !pending.proof_valid { hostcalls::send_http_response(403, vec![], Some(b"Invalid challenge")).ok(); return; }
+        if !accepted { hostcalls::send_http_response(403, vec![], Some(b"Invalid challenge")).ok(); return; }
         let now = hostcalls::get_current_time().ok().and_then(|v| v.duration_since(UNIX_EPOCH).ok()).map(|v| v.as_secs()).unwrap_or(0);
         let ttl = pending.config.challenge.ttl_seconds;
         let token = challenge::issue_cookie(&pending.config.challenge.secret, &pending.ip, &pending.agent, now, ttl);
@@ -510,12 +657,10 @@ pub extern "C" fn proxy_on_redis_call_response(_plugin_context_id: u32, callout_
             }
             if pending.matches[index].action == RuleAction::Challenge {
                 if pending.cookie_valid { hostcalls::resume_http_request().ok(); return; }
-                let now = hostcalls::get_current_time().ok().and_then(|v| v.duration_since(UNIX_EPOCH).ok()).map(|v| v.as_secs()).unwrap_or(0);
-                let Some(nonce) = challenge::issue_nonce(&cfg.challenge.secret, &pending.ip, &pending.agent, now) else {
-                    hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok(); return;
-                };
-                let target = challenge::check_nonce(&nonce, &cfg.challenge.secret, &pending.ip, &pending.agent, now).map(|(_, target)| target).unwrap_or(0);
-                let body = challenge::page(&cfg.challenge.level, &nonce, &pending.path, target);
+                if !cfg.challenge.ready() {
+                    hostcalls::send_http_response(503, vec![], Some(b"Challenge configuration required")).ok(); return;
+                }
+                let body = challenge::page(&cfg.challenge.level, &pending.path);
                 count_ip_event(cfg, &pending.counter_ip, Some(403), true);
                 LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(pending.context_id); });
                 emit_event(&pending, index, "challenge", 403);
