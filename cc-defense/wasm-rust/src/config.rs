@@ -213,13 +213,13 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
     let has_default_rules = ["rule_by_ip_items", "rule_by_service_items", "rule_by_blacklist_items", "list_items"].into_iter().any(|key| object.get(key)
             .is_some_and(|value| !value.as_array().is_some_and(|items| items.is_empty())));
     let Some(rules) = object.remove("_rules_") else {
-        return Ok(Policies { default: if has_default_rules { Some(parse_value(value)?) } else { None }, routes: HashMap::new() });
+        return Ok(Policies { default: if has_default_rules || (value.get("redis").is_some() && value.get("rule_name").is_some()) { Some(parse_value(value)?) } else { None }, routes: HashMap::new() });
     };
     if object.get("redis").is_none() { return Err("global redis is required for route rules".into()); }
     let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes", "ip_source"]
         .into_iter().filter_map(|key| object.get(key).cloned().map(|value| (key, value))).collect();
     let global_groups = object.get("ip_groups").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
-    let default = if has_default_rules { Some(parse_value(value)?) } else { None };
+    let default = if has_default_rules || (value.get("redis").is_some() && value.get("rule_name").is_some()) { Some(parse_value(value)?) } else { None };
     let mut routes = HashMap::new();
     for mut rule in rules.as_array().ok_or("_rules_ must be an array")?.iter().cloned() {
         let item = rule.as_object_mut().ok_or("route configuration must be an object")?;
@@ -413,6 +413,14 @@ mod tests {
         println!("RESULT mode={mode} count={count} hits={hits} elapsed_ns={}", start.elapsed().as_nanos());
     }
     #[test]
+    fn redis_failure_policy_exists_without_rate_rules() {
+        let policies = parse_policies(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"failure_mode":"fail_closed"}"#).unwrap();
+        let config = policies.default.expect("global policy");
+        assert!(matches!(config.failure_mode, FailureMode::FailClosed));
+        assert!(config.rule_by_ip_items.is_empty());
+    }
+
+    #[test]
     fn parses_global_and_dynamic_together() {
         let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis.default.svc"},"ip_source":"from-remote-addr","rule_by_ip_items":[{"id":"10001","query_per_second":2,"penalty_seconds":60}],"rule_by_service_items":[{"id":"10002","limit_by_per_ip":"","limit_keys":[{"key":"192.0.2.0/24","query_per_minute":4}]}]}"#;
         let cfg = parse(raw).unwrap();
@@ -456,7 +464,7 @@ mod tests {
     fn route_inherits_global_groups() {
         let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_source":"from-remote-addr","ip_groups":[{"id":"g1","name":"example","cidrs":["192.0.2.0/24"]}],"_rules_":[{"rule_name":"domain","_match_route_":["route-1"],"ip_groups":[{"id":"g2","name":"local","cidrs":["198.51.100.0/24"]}],"rule_by_blacklist_items":[{"id":"10001","limit_by_per_ip":"","limit_keys":[{"key":"group:g1"}],"action":"block"},{"id":"10002","limit_by_per_ip":"","limit_keys":[{"key":"group:g2"}],"action":"block"}]}]}"#;
         let policies = parse_policies(raw).unwrap();
-        assert!(policies.default.is_none());
+        assert!(policies.default.as_ref().is_some_and(|config| config.rule_by_ip_items.is_empty()));
         let route = &policies.routes["route-1"];
         assert_eq!(route.ip_source, "from-remote-addr");
         assert!(route.rule_by_blacklist_items[0].rule.match_value("192.0.2.1", &route.ip_groups).is_some());

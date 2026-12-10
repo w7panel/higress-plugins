@@ -9,11 +9,11 @@ use config::{Action as RuleAction, Config, CounterKind, FailureMode, ListAction,
 use proxy_wasm::{hostcalls, traits::{Context, HttpContext, RootContext}, types::{Action, BufferType, ContextType, LogLevel}};
 use sha2::{Digest, Sha256};
 use serde_json::json;
-use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc, time::UNIX_EPOCH};
+use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc, time::{Duration, UNIX_EPOCH}};
 
 proxy_wasm::main! {{
     proxy_wasm::set_log_level(LogLevel::Info);
-    proxy_wasm::set_root_context(|_| -> Box<dyn RootContext> { Box::new(Root { policies: None }) });
+    proxy_wasm::set_root_context(|_| -> Box<dyn RootContext> { Box::new(Root { policies: None, redis_cluster: None, redis_timeout: 1000 }) });
 }}
 
 struct Policies { default: Option<Rc<Config>>, routes: HashMap<String, Rc<Config>> }
@@ -21,7 +21,7 @@ fn select_config(policies: &Policies, route: Option<&str>) -> Option<Rc<Config>>
     route.and_then(|name| policies.routes.get(name)).or(policies.default.as_ref())
         .filter(|cfg| !cfg.local_disabled).cloned()
 }
-struct Root { policies: Option<Rc<Policies>> }
+struct Root { policies: Option<Rc<Policies>>, redis_cluster: Option<String>, redis_timeout: u32 }
 impl Context for Root {}
 impl RootContext for Root {
     fn get_type(&self) -> Option<ContextType> { Some(ContextType::HttpContext) }
@@ -38,6 +38,15 @@ impl RootContext for Root {
                         hostcalls::log(LogLevel::Warn, &format!("cc Redis init failed: {code}")).ok();
                     }
                 }
+                let redis = policies.default.as_ref().or_else(|| policies.routes.values().next());
+                self.redis_cluster = redis.map(|cfg| cluster_name(cfg));
+                self.redis_timeout = redis.map(|cfg| cfg.redis.timeout).unwrap_or(1000);
+                REDIS_HEALTH.with(|health| *health.borrow_mut() = redis.map(|_| RedisHealth { online: false, pending: None }));
+                if redis.is_some() {
+                    if let Err(code) = self.set_tick_period(Duration::from_secs(1)) {
+                        hostcalls::log(LogLevel::Error, &format!("cc Redis health timer failed: {code:?}")).ok();
+                    }
+                }
                 self.policies = Some(Rc::new(policies));
                 true
             },
@@ -45,6 +54,29 @@ impl RootContext for Root {
                 hostcalls::log(LogLevel::Error, &format!("cc config: {error}")).ok();
                 false
             }
+        }
+    }
+    fn on_tick(&mut self) {
+        let Some(cluster) = self.redis_cluster.as_ref() else { return };
+        let now = hostcalls::get_current_time().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|time| time.as_millis() as u64);
+        let should_probe = REDIS_HEALTH.with(|health| {
+            let mut health = health.borrow_mut();
+            let Some(health) = health.as_mut() else { return false };
+            if let Some((_, sent)) = health.pending {
+                if now.is_some_and(|now| now.saturating_sub(sent) <= u64::from(self.redis_timeout) + 1000) { return false; }
+                health.online = false;
+                health.pending = None;
+            }
+            true
+        });
+        if !should_probe { return; }
+        match redis_call(cluster, &resp_command(&["EVAL".into(), "return 1".into(), "1".into(), "cc:{health}".into()])) {
+            Ok(callout) => REDIS_HEALTH.with(|health| {
+                if let Some(health) = health.borrow_mut().as_mut() { health.pending = Some((callout, now.unwrap_or(0))); }
+            }),
+            Err(_) => REDIS_HEALTH.with(|health| {
+                if let Some(health) = health.borrow_mut().as_mut() { health.online = false; }
+            }),
         }
     }
     fn create_http_context(&self, context_id: u32) -> Option<Box<dyn HttpContext>> {
@@ -225,6 +257,10 @@ impl HttpContext for Stream {
             .and_then(|bytes| String::from_utf8(bytes).ok());
         self.config = self.policies.as_ref().and_then(|policies| select_config(policies, route.as_deref()));
         let Some(cfg) = self.config.as_ref() else { return Action::Continue };
+        if cfg.failure_mode == FailureMode::FailClosed && !redis_healthy() {
+            hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok();
+            return Action::Pause;
+        }
         let path = self.get_http_request_header(":path").ok().flatten().unwrap_or_default();
         let pathname = path.split('?').next().unwrap_or_default();
         let method = self.get_http_request_header(":method").ok().flatten().unwrap_or_default();
@@ -329,6 +365,9 @@ impl HttpContext for Stream {
                 Action::Pause
             },
             Err(error) => {
+                REDIS_HEALTH.with(|health| {
+                    if let Some(health) = health.borrow_mut().as_mut() { health.online = false; }
+                });
                 hostcalls::log(LogLevel::Error, &format!("cc Redis dispatch failed: {error}")).ok();
                 if cfg.failure_mode == FailureMode::FailClosed {
                     hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok();
@@ -410,7 +449,12 @@ fn verification_cookie(token: &str, secure: bool, ttl: u64) -> String {
     format!("{}={token}; Path=/; Max-Age={ttl}; HttpOnly; SameSite=Lax{}",
         challenge::COOKIE_NAME, if secure { "; Secure" } else { "" })
 }
+struct RedisHealth { online: bool, pending: Option<(u32, u64)> }
+fn redis_healthy() -> bool {
+    REDIS_HEALTH.with(|health| health.borrow().as_ref().is_some_and(|health| health.online))
+}
 thread_local! {
+    static REDIS_HEALTH: RefCell<Option<RedisHealth>> = RefCell::new(None);
     static PENDING: RefCell<HashMap<u32, Pending>> = RefCell::new(HashMap::new());
     static VERIFY_PENDING: RefCell<HashMap<u32, VerifyPending>> = RefCell::new(HashMap::new());
     static CAP_PENDING: RefCell<HashMap<u32, CapPending>> = RefCell::new(HashMap::new());
@@ -595,6 +639,16 @@ fn redis_response(size: usize) -> Result<Vec<u8>, u32> {
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub extern "C" fn proxy_on_redis_call_response(_plugin_context_id: u32, callout_id: u32, status: i32, size: usize) {
+    let probe = REDIS_HEALTH.with(|health| {
+        let mut health = health.borrow_mut();
+        let Some(health) = health.as_mut() else { return false };
+        if !health.pending.is_some_and(|(id, _)| id == callout_id) { return false; }
+        health.pending = None;
+        health.online = status == 0 && redis_response(size).ok().and_then(|bytes| parse_resp(&bytes).ok())
+            .is_some_and(|(reply, _)| reply == Resp::Int(1));
+        true
+    });
+    if probe { return; }
     if let Some(pending) = CAP_PENDING.with(|calls| calls.borrow_mut().remove(&callout_id)) {
         let context_id = match &pending { CapPending::Issue { context_id, .. } | CapPending::Redeem { context_id, .. } => *context_id };
         if hostcalls::set_effective_context(context_id).is_err() { return; }
@@ -653,6 +707,9 @@ pub extern "C" fn proxy_on_redis_call_response(_plugin_context_id: u32, callout_
             }).collect::<Option<Vec<_>>>()
         }, _ => None,
     };
+    REDIS_HEALTH.with(|health| {
+        if let Some(health) = health.borrow_mut().as_mut() { health.online = tuples.is_some(); }
+    });
     if let Some(tuples) = tuples {
         if let Some((index, (_, ttl, _, _))) = tuples.iter().enumerate().find(|(_, row)| row.0 != 0) {
             let cfg = &pending.config;

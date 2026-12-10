@@ -1,14 +1,14 @@
 <template>
   <section class="page">
-    <a-alert v-if="!redisConfigured" type="warning">请先在系统配置中设置 Redis。</a-alert>
-    <section class="settings">
-      <div class="setting-row"><strong>防护开关</strong><div class="row"><a-switch v-model="enabled" :disabled="followingGlobal" checked-text="开启" unchecked-text="关闭" @change="save" />
-        <a-checkbox v-if="isDomain && followingGlobal" :model-value="true" @change="followingGlobal = false; enabled = true; save()">跟随全局</a-checkbox>
-        <a-popconfirm v-else-if="isDomain" content="跟随全局会清除当前域名的 CC 规则，确定吗？" @ok="followingGlobal = true; save()">
-          <a-checkbox :model-value="false">跟随全局</a-checkbox>
+    <a-alert v-if="!redisConfigured" type="warning" class="redis-alert">当前Redis未配置，请联系管理员在系统配置中设置。</a-alert>
+    <section class="settings" :class="{ disabled: !redisConfigured }">
+      <div class="setting-row"><strong>防护开关</strong><div class="row"><a-switch v-model="enabled" :disabled="followingGlobal || !redisConfigured" checked-text="开启" unchecked-text="关闭" @change="save" />
+        <a-checkbox v-if="isDomain && followingGlobal" :model-value="true" :disabled="!redisConfigured" @change="followingGlobal = false; enabled = true; save()">跟随全局</a-checkbox>
+        <a-popconfirm v-else-if="isDomain" :disabled="!redisConfigured" content="跟随全局会清除当前域名的 CC 规则，确定吗？" @ok="followingGlobal = true; save()">
+          <a-checkbox :model-value="false" :disabled="!redisConfigured">跟随全局</a-checkbox>
         </a-popconfirm>
       </div></div>
-      <div class="setting-row"><strong>防护模式</strong><a-radio-group class="choice-cards" v-model="mode" :disabled="followingGlobal || !enabled" @change="save">
+      <div class="setting-row"><strong>防护模式</strong><a-radio-group class="choice-cards" v-model="mode" :disabled="followingGlobal || !enabled || !redisConfigured" @change="save">
         <a-radio value="block">拦截模式<small>触发规则后执行动作</small></a-radio><a-radio value="observe">观察模式<small>放行请求并记录日志</small></a-radio>
       </a-radio-group></div>
     </section>
@@ -245,7 +245,7 @@ export default {
         this.serviceItems = []
         return
       } else {
-        if (!this.redisConfigured) throw new Error('请先在系统配置中设置 Redis')
+        if (!this.redisConfigured) throw new Error('当前Redis未配置，请联系管理员在系统配置中设置。')
         config.protection_mode = this.mode
         const otherIds = new Set([...this.serviceItems, ...(config.rule_by_blacklist_items || [])].map(item => item.id))
         for (const item of this.ipItems.filter(item => item.configured && item.value > 0)) {
@@ -275,7 +275,7 @@ export default {
 </script>
 
 <style scoped>
-.page{width:100%}.settings{padding:16px;border:1px solid #e5e6eb;border-radius:8px;background:#f7f8fa;margin-bottom:16px}.rule-section{margin-top:24px}
+.page{width:100%}.redis-alert{margin-bottom:16px}.settings{padding:16px;border:1px solid #e5e6eb;border-radius:8px;background:#f7f8fa;margin-bottom:16px}.rule-section{margin-top:24px}
 .setting-row{display:grid;grid-template-columns:110px 1fr;gap:16px;padding:12px 0;border-bottom:1px solid #e5e6eb}.setting-row:last-child{border-bottom:0}.setting-row strong{padding-top:5px}.choice-cards{display:flex;flex-wrap:wrap;gap:12px}.choice-cards :deep(.arco-radio){display:inline-flex;align-items:flex-start;width:180px;margin:0;padding:12px;border:1px solid #e5e6eb;border-radius:4px}.choice-cards :deep(.arco-radio-checked){border-color:rgb(var(--primary-6));background:rgb(var(--primary-1))}.choice-cards small{display:block;color:#86909c;margin-top:5px}
 h3{margin:0 0 16px;font-size:16px}h3 small{font-weight:400;color:#86909c;margin-left:8px}
 .row,.actions{display:flex;align-items:center;gap:16px}.row{margin-bottom:16px}.row strong{min-width:90px}

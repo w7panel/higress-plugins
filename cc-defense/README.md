@@ -12,6 +12,8 @@
 
 全局配置的 `ip_groups` 保存全局 IP 组，域名规则可另存本域名的 `ip_groups`，运行时合并使用。每组包含稳定 `id`、`name`、`cidrs`（每项必须为 CIDR）和 `regions`。附加地址格式为 `{ "field": "country|province|city|isp", "value": "CN", "exclude": false }`；国家使用 ip2region 的国家代码（旧名称仍兼容），城市可附带 `province` 限定省份，省市和未分组 ISP 按 ip2region 的名称匹配；分组 ISP 可附带 `isp_type`，按 `ui/src/utils/isp-groups.json` 中列出的全部原始名称匹配。运营商选择器提供基础运营商、云厂商/IDC、港澳台运营商、其他运营商，以及“其他”中的全部原始名称。多个 CIDR 和附加地址是或关系，先匹配 CIDR。前端选择项由 `ui/scripts/generate-region-options.py` 从内置 IPv4/IPv6 xdb 生成，更新数据库后需重新运行该脚本。源 IP 规则使用 `limit_keys[].key: "group:<组 ID>"` 引用。删除组后，引用它的规则不会匹配，需同步修改规则。ip2region IPv4/IPv6 xdb 数据来自 [ip2region](https://github.com/lionsoul2014/ip2region) 的 `babade7432a50f33f683d30ff9f2872ce9d4ca67` 提交，许可证见 `wasm-rust/assets/IP2REGION-LICENSE.md`。
 
+Redis 故障模式作用于所有请求：`fail_closed` 在 Redis 不可用时返回 503，`fail_open` 放行。网关每秒探测一次 Redis，正常请求不会为故障检测额外发起 Redis 调用；`fail_closed` 在首次探测成功前也返回 503。
+
 `protection_mode: observe` 只记录触发日志、输出 `X-RateLimit-Limit` 和 `X-RateLimit-Remaining` 响应头，放行请求；`block` 执行规则动作。日志中的 `rule_id` 与规则配置 ID 一致，`rule_detail` 提供触发详情。
 
 人机验证配置为 `challenge: {"protocol":"cap","level":"basic|click","ttl_seconds":1800,"secret":"至少 32 字节的共享密钥"}`。旧验证配置已废弃，必须在 MicroApp 的“人机验证”页面重新保存。无交互模式自动求解，点击模式由访客按按钮后求解。网关内置官方 Cap Widget 的 `challenge/redeem` 协议、HashWX 和浏览器环境检查；挑战与兑换状态由 Redis 保证一次性，兑换成功后由现有 `verify` 路径设置 `w7_cc_verified` Cookie 并跳回原路径。验证失败和 Redis 故障均不发放 Cookie。Cap 与 HashWX 的来源、许可证和源码位置见 `wasm-rust/assets/CAP-PROTOCOL-SOURCE.md`。
