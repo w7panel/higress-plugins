@@ -85,6 +85,7 @@ impl Stream {
             Ok(value) => value,
             Err(error) => {
                 hostcalls::log(LogLevel::Warn, &format!("Cap redeem invalid JSON: {error}")).ok();
+                LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(self.context_id); });
                 send_json(400, &json!({"success":false,"error":"invalid_request"})); return Action::Pause;
             }
         };
@@ -92,6 +93,7 @@ impl Stream {
         let now_ms = self.now().unwrap_or(0).saturating_mul(1000);
         let token = body["token"].as_str().unwrap_or_default();
         let Some(id) = cap_protocol::challenge_id(&cfg.challenge.secret, token, &ip, &agent, now_ms) else {
+            LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(self.context_id); });
             send_json(403, &json!({"success":false,"error":"invalid_token"})); return Action::Pause;
         };
         let key = cap_key(cfg, &id);
@@ -102,6 +104,7 @@ impl Stream {
             }); }); },
             Err(error) => {
                 hostcalls::log(LogLevel::Error, &format!("Cap redeem Redis failed: {error}")).ok();
+                LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(self.context_id); });
                 send_json(503, &json!({"success":false,"error":"verification_unavailable"}));
             }
         }
@@ -338,6 +341,7 @@ impl HttpContext for Stream {
         if !self.cap_redeem { return Action::Continue; }
         let Some(chunk) = self.get_http_request_body(0, size).ok().flatten() else {
             hostcalls::log(LogLevel::Warn, &format!("Cap redeem body unavailable: size={size}")).ok();
+            LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(self.context_id); });
             send_json(400, &json!({"success":false,"error":"invalid_request"})); return Action::Pause;
         };
         if chunk != self.cap_last_chunk {
@@ -349,6 +353,7 @@ impl HttpContext for Stream {
             self.cap_last_chunk = chunk;
         }
         if self.cap_body.len() > 131_072 {
+            LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(self.context_id); });
             send_json(413, &json!({"success":false,"error":"request_too_large"})); return Action::Pause;
         }
         if !end_of_stream { return Action::Pause; }
@@ -358,8 +363,8 @@ impl HttpContext for Stream {
     }
     fn on_http_response_headers(&mut self, _: usize, _: bool) -> Action {
         // The upstream may answer before Redis; hold its response until redeem sends the local reply.
-        if self.cap_redeem { return Action::Pause; }
         let local_response = LOCAL_RESPONSE.with(|responses| responses.borrow_mut().remove(&self.context_id));
+        if self.cap_redeem && !local_response { return Action::Pause; }
         if !self.whitelisted && !local_response {
             if let Some(cfg) = &self.config {
                 let status = self.get_http_response_header(":status").ok().flatten().and_then(|v| v.parse::<u32>().ok());
