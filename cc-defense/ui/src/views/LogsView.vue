@@ -51,12 +51,12 @@ const displayTime = value => value && !Number.isNaN(new Date(value).getTime()) ?
 const actionNames = { block: '禁止访问', challenge: '人机验证', observe: '观察放行' }
 const columns = {
   events: [
-    { title: '源 IP', slotName: 'source', width: 190 }, { title: '请求信息', slotName: 'request' },
+    { title: '源 IP', slotName: 'source', width: 200 }, { title: '请求信息', slotName: 'request' },
     { title: '攻击次数', dataIndex: 'attacks' }, { title: '持续时间', dataIndex: 'duration' },
     { title: '执行动作', dataIndex: 'action', width: 110 }, { title: '开始时间', dataIndex: 'startTime', width: 175 },
   ],
   logs: [
-    { title: '源 IP', slotName: 'source', width: 190 },
+    { title: '源 IP', slotName: 'source', width: 200 },
     { title: '请求信息', slotName: 'request', width: 260 }, { title: '触发规则', slotName: 'rule', width: 260 },
     { title: '执行动作', dataIndex: 'action', width: 110 }, { title: '时间', dataIndex: 'time', width: 175 },
   ],
@@ -131,4 +131,4 @@ export default {
 }
 </script>
 
-<style scoped>.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}.metrics-empty{display:flex;align-items:center;justify-content:center;min-height:360px}small{color:#86909c}.rule-detail{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.modal-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:20px}.page :deep(.join-ip-group){opacity:0}.page :deep(.arco-table-tr:hover .join-ip-group),.page :deep(.arco-table-tr:focus-within .join-ip-group){opacity:1}@media(hover:none){.page :deep(.join-ip-group){opacity:1}}</style>
+<style scoped>.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}.metrics-empty{display:flex;align-items:center;justify-content:center;min-height:360px}small{color:#86909c}.rule-detail{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.modal-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:20px}.page :deep(.join-ip-group){opacity:0;white-space:nowrap}.page :deep(.arco-table-tr:hover .join-ip-group),.page :deep(.arco-table-tr:focus-within .join-ip-group){opacity:1}@media(hover:none){.page :deep(.join-ip-group){opacity:1}}</style>
