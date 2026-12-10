@@ -386,6 +386,32 @@ fn ip_valid(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const RESERVED_CIDRS: [&str; 14] = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "255.255.255.255/32"];
+    const BENCH_IPS: [&str; 16] = ["0.1.2.3", "10.1.2.3", "100.64.1.2", "127.0.0.1", "169.254.1.2", "172.16.1.2", "192.0.0.1", "192.0.2.1", "192.168.1.2", "198.18.1.2", "198.51.100.1", "203.0.113.1", "240.1.2.3", "255.255.255.255", "1.2.3.4", "8.8.8.8"];
+
+    #[test]
+    #[ignore]
+    fn reserved_search_benchmark() {
+        let mode = std::env::var("CC_BENCH_MODE").expect("set CC_BENCH_MODE=cidr or xdb");
+        assert!(mode == "cidr" || mode == "xdb");
+        let group = IpGroup {
+            id: "reserved".into(), name: "Reserved".into(),
+            cidrs: if mode == "cidr" { RESERVED_CIDRS.iter().map(|v| (*v).into()).collect() } else { vec![] },
+            regions: if mode == "xdb" { vec![RegionRule { field: "country".into(), value: "Reserved".into(), province: None, isp_type: None, exclude: false }] } else { vec![] },
+        };
+        for (index, ip) in BENCH_IPS.iter().enumerate() {
+            let matched = group.matches(ip);
+            assert_eq!(matched, index < RESERVED_CIDRS.len(), "{mode} {ip}");
+            println!("{mode} {ip}: {matched}");
+        }
+        let count = 1_000_000;
+        let start = std::time::Instant::now();
+        let mut hits = 0;
+        for index in 0..count {
+            hits += usize::from(std::hint::black_box(group.matches(std::hint::black_box(BENCH_IPS[index % BENCH_IPS.len()]))));
+        }
+        println!("RESULT mode={mode} count={count} hits={hits} elapsed_ns={}", start.elapsed().as_nanos());
+    }
     #[test]
     fn parses_global_and_dynamic_together() {
         let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis.default.svc"},"ip_source":"from-remote-addr","rule_by_ip_items":[{"id":"10001","query_per_second":2,"penalty_seconds":60}],"rule_by_service_items":[{"id":"10002","limit_by_per_ip":"","limit_keys":[{"key":"192.0.2.0/24","query_per_minute":4}]}]}"#;
