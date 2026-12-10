@@ -36,8 +36,10 @@
       <a-form :model="form" layout="vertical" class="settings-form">
         <a-form-item label="Redis 故障时"><a-select popup-container="#app" v-model="form.failure_mode"><a-option value="fail_open">放行请求</a-option><a-option value="fail_closed">拒绝请求</a-option></a-select></a-form-item>
         <a-form-item label="错误页状态码">
-          <a-input v-model="form.error_status_codes" placeholder="403,404" />
-          <template #extra>多个状态码用英文逗号分隔；用于按错误页次数限流。</template>
+          <a-select popup-container="#app" v-model="form.error_status_codes" multiple allow-create placeholder="选择或输入状态码">
+            <a-option v-for="code in [400, 401, 403, 404, 405, 429, 444]" :key="code" :value="String(code)">{{ code }}</a-option>
+          </a-select>
+          <template #extra>可选择常用状态码或输入 100–599 的状态码；用于按错误页次数限流。</template>
         </a-form-item>
         <a-form-item label="客户端 IP 来源"><a-select popup-container="#app" v-model="form.ip_source"><a-option value="from-header-x-forwarded-for">from-header-x-forwarded-for</a-option><a-option value="from-remote-addr">from-remote-addr</a-option></a-select></a-form-item>
       </a-form>
@@ -61,7 +63,7 @@ export default {
       pluginState,
       form: {
         failure_mode: config.failure_mode || 'fail_open',
-        error_status_codes: (config.error_status_codes || [403, 404]).join(','),
+        error_status_codes: (config.error_status_codes || [403, 404]).map(String),
         ip_source: config.ip_source || 'from-header-x-forwarded-for',
         redis: {
           service_name: config?.redis?.service_name || '',
@@ -80,9 +82,9 @@ export default {
         this.$message.error('请输入 Redis 服务地址或 IP')
         return false
       }
-      const codes = this.form.error_status_codes.split(',').map(value => Number(value.trim()))
-      if (!codes.length || codes.some(code => !Number.isInteger(code) || code < 100 || code > 599)) {
-        this.$message.error('请输入 100–599 的状态码，以英文逗号分隔')
+      const codes = this.form.error_status_codes
+      if (!codes.length || codes.some(code => !/^[1-5]\d{2}$/.test(String(code)))) {
+        this.$message.error('请选择或输入 100–599 的状态码')
         return false
       }
       return true
@@ -91,7 +93,7 @@ export default {
       const config = {
         ...clone(pluginState.config),
         failure_mode: this.form.failure_mode,
-        error_status_codes: [...new Set(this.form.error_status_codes.split(',').map(value => Number(value.trim())))],
+        error_status_codes: [...new Set(this.form.error_status_codes.map(Number))],
         ip_source: this.form.ip_source,
         redis: {
           service_name: this.form.redis.service_name,
