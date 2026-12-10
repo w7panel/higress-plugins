@@ -91,6 +91,17 @@ struct Stream {
     status: u16,
 }
 
+fn blocked_page(ip: &str, now: std::time::SystemTime) -> String {
+    let ip = ip.parse::<std::net::IpAddr>().map(|ip| ip.to_string()).unwrap_or_default();
+    let time = time::OffsetDateTime::from(now)
+        .to_offset(time::UtcOffset::from_hms(8, 0, 0).unwrap())
+        .format(&time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]:[second]"))
+        .unwrap();
+    include_str!("../assets/blocked.html")
+        .replace("{{CLIENT_IP}}", &ip)
+        .replace("{{REQUEST_TIME}}", &time)
+}
+
 fn packet_summary(first: &str, headers: &[(String, String)], allowed: &[&str]) -> String {
     let mut lines = vec![first.replace(['\r', '\n'], " ")];
     for (name, value) in headers {
@@ -172,7 +183,7 @@ impl Stream {
         Action::Pause
     }
 
-    fn verdict(interruption: Option<Interruption>) -> Action {
+    fn verdict(interruption: Option<Interruption>, source_ip: &str) -> Action {
         if let Some(item) = interruption {
             if item.rule_id == 10000 {
                 let body = b"<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><title>Site maintenance</title><body><h1>Site maintenance</h1><p>Please visit later.</p></body></html>";
@@ -185,11 +196,15 @@ impl Stream {
                 }
                 return Action::Pause;
             }
-            return Self::refuse(if item.status == 0 {
-                403
-            } else {
-                u32::from(item.status)
-            });
+            let status = if item.status == 0 { 403 } else { u32::from(item.status) };
+            if status == 403 {
+                let body = blocked_page(source_ip, hostcalls::get_current_time().unwrap_or_else(|_| std::time::SystemTime::now()));
+                if let Err(error) = hostcalls::send_http_response(403, vec![("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store")], Some(body.as_bytes())) {
+                    hostcalls::log(LogLevel::Error, &format!("waf-rust reply: {error:?}")).ok();
+                }
+                return Action::Pause;
+            }
+            return Self::refuse(status);
         }
         Action::Continue
     }
@@ -214,6 +229,7 @@ impl Stream {
             self.tx
                 .as_mut()
                 .and_then(|tx| tx.process_request_body(&body)),
+            &self.source_ip,
         )
     }
 
@@ -390,7 +406,7 @@ impl HttpContext for Stream {
         })
         .unwrap_or(0);
         self.tx = Some(tx);
-        let action = Self::verdict(verdict);
+        let action = Self::verdict(verdict, &self.source_ip);
         if action == Action::Pause {
             return action;
         }
@@ -448,7 +464,7 @@ impl HttpContext for Stream {
         for (name, value) in headers {
             tx.add_response_header(&name, value.as_bytes());
         }
-        let action = Self::verdict(tx.process_response_headers(status, &self.protocol));
+        let action = Self::verdict(tx.process_response_headers(status, &self.protocol), &self.source_ip);
         if action == Action::Pause {
             return action;
         }
@@ -522,6 +538,15 @@ mod event_tests {
         assert!(websocket_tunnel_established("GET", 101));
         assert!(websocket_tunnel_established("CONNECT", 200));
         assert!(!websocket_tunnel_established("CONNECT", 403));
+    }
+
+    #[test]
+    fn blocked_page_replaces_only_client_details() {
+        let page = super::blocked_page("2001:db8::1", std::time::UNIX_EPOCH + std::time::Duration::from_secs(1796880106));
+        assert!(page.contains(">2001:db8::1</span>"));
+        assert!(page.contains(">2026-12-10 13:21:46</span>"));
+        assert!(page.contains("安全防护规则"));
+        assert!(!page.contains("{{REQUEST_TIME}}"));
     }
 
     #[test]

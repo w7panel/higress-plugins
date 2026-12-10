@@ -284,7 +284,7 @@ impl HttpContext for Stream {
                         hostcalls::send_http_response(503, vec![], Some(b"Challenge configuration required")).ok(); return Action::Pause;
                     }
                     challenge::page(&cfg.challenge.level, &path)
-                } else { include_str!("../assets/blocked.html").to_owned() };
+                } else { blocked_page(&self.log_ip(cfg), hostcalls::get_current_time().unwrap_or_else(|_| std::time::SystemTime::now())) };
                 count_ip_event(cfg, &self.rule_ip(&cfg.ip_source), Some(403), true);
                 LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(self.context_id); });
                 let event = json!({
@@ -679,7 +679,8 @@ pub extern "C" fn proxy_on_redis_call_response(_plugin_context_id: u32, callout_
             count_ip_event(cfg, &pending.counter_ip, Some(403), true);
             LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(pending.context_id); });
             emit_event(&pending, index, "block", 403);
-            hostcalls::send_http_response(403, vec![("content-type", "text/html; charset=utf-8"), ("X-RateLimit-Reset", &ttl.to_string())], Some(include_str!("../assets/blocked.html").as_bytes())).ok();
+            let body = blocked_page(&pending.log_ip, hostcalls::get_current_time().unwrap_or_else(|_| std::time::SystemTime::now()));
+            hostcalls::send_http_response(403, vec![("content-type", "text/html; charset=utf-8"), ("X-RateLimit-Reset", &ttl.to_string()), ("cache-control", "no-store")], Some(body.as_bytes())).ok();
             return;
         }
         if let Some((_, _, limit, count)) = tuples.into_iter().min_by_key(|r| r.2 - r.3) {
@@ -694,8 +695,29 @@ pub extern "C" fn proxy_on_redis_call_response(_plugin_context_id: u32, callout_
     }
 }
 
+fn blocked_page(ip: &str, now: std::time::SystemTime) -> String {
+    let ip = ip.parse::<std::net::IpAddr>().map(|ip| ip.to_string()).unwrap_or_default();
+    let time = time::OffsetDateTime::from(now)
+        .to_offset(time::UtcOffset::from_hms(8, 0, 0).unwrap())
+        .format(&time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]:[second]"))
+        .unwrap();
+    include_str!("../assets/blocked.html")
+        .replace("{{CLIENT_IP}}", &ip)
+        .replace("{{REQUEST_TIME}}", &time)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn blocked_page_replaces_only_client_details() {
+        let page = blocked_page("192.0.2.4", std::time::UNIX_EPOCH + std::time::Duration::from_secs(1796880106));
+        assert!(page.contains(">192.0.2.4</span>"));
+        assert!(page.contains(">2026-12-10 13:21:46</span>"));
+        assert!(page.contains("安全防护规则"));
+        assert!(!page.contains("{{CLIENT_IP}}"));
+        assert!(!blocked_page("<script>", std::time::UNIX_EPOCH).contains("<script>"));
+    }
+
     use super::*;
     #[test]
     fn local_disabled_route_does_not_fall_back_to_global() {

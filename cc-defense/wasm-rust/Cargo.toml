@@ -21,3 +21,4 @@ boa_engine = "0.21.1"
 wasmi = "0.51.5"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 base64 = "0.22"
+time = { version = "0.3.55", features = ["formatting", "macros"] }

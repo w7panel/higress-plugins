@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>访问受限</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: linear-gradient(160deg, #f0f5ff 0%, #e8f0fe 40%, #f7f9fc 100%);
+      color: #1d2129;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* 背景装饰圆 */
+    body::before {
+      content: "";
+      position: absolute;
+      width: 480px;
+      height: 480px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(22, 93, 255, 0.08) 0%, transparent 70%);
+      top: -120px;
+      right: -80px;
+      pointer-events: none;
+    }
+
+    body::after {
+      content: "";
+      position: absolute;
+      width: 360px;
+      height: 360px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(22, 93, 255, 0.06) 0%, transparent 70%);
+      bottom: -80px;
+      left: -60px;
+      pointer-events: none;
+    }
+
+    .container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 40px 24px;
+      position: relative;
+      z-index: 1;
+      max-width: 480px;
+      width: 100%;
+    }
+
+    .icon-wrapper {
+      width: 120px;
+      height: 120px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 32px;
+      position: relative;
+    }
+
+    .icon-wrapper::before {
+      content: "";
+      position: absolute;
+      inset: -12px;
+      border-radius: 50%;
+      background: rgba(245, 63, 63, 0.06);
+      animation: pulse 2.4s ease-in-out infinite;
+    }
+
+    .icon-wrapper svg {
+      width: 88px;
+      height: 88px;
+      color: rgb(245, 63, 63);
+      position: relative;
+      z-index: 1;
+      filter: drop-shadow(0 4px 12px rgba(22, 93, 255, 0.25));
+    }
+
+    @keyframes pulse {
+      0%, 100% {
+        transform: scale(1);
+        opacity: 0.7;
+      }
+      50% {
+        transform: scale(1.12);
+        opacity: 1;
+      }
+    }
+
+    h1 {
+      font-size: 24px;
+      font-weight: 600;
+      color: #1d2129;
+      margin-bottom: 12px;
+      letter-spacing: 0.5px;
+    }
+
+    .desc {
+      font-size: 15px;
+      color: #4e5969;
+      line-height: 1.6;
+      margin-bottom: 36px;
+    }
+
+	.info-card {
+		width: 100%;
+		max-width: 320px;
+		border: 1px solid #e5e6eb;
+		border-radius: 10px;
+		background: rgba(255, 255, 255, 0.72);
+		padding: 14px 18px;
+		margin-bottom: 28px;
+		text-align: left;
+	}
+
+	.info-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: 13px;
+		line-height: 2;
+	}
+
+	.info-row + .info-row {
+		border-top: 1px dashed #eef0f3;
+		margin-top: 5px;
+		padding-top: 5px;
+	}
+
+	.info-label {
+		color: #86909c;
+	}
+
+	.info-value {
+		color: #4e5969;
+		letter-spacing: 0.2px;
+	}
+
+    .footer {
+      position: absolute;
+      bottom: 28px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 12px;
+      color: #86909c;
+      z-index: 1;
+    }
+
+    .footer a {
+      color: #86909c;
+      text-decoration: none;
+      font-weight: 500;
+      transition: color 0.2s;
+    }
+
+    .footer a:hover {
+      color: #165DFF;
+      text-decoration: underline;
+    }
+
+    /* 响应式微调 */
+    @media (max-width: 480px) {
+      .icon-wrapper {
+        width: 100px;
+        height: 100px;
+      }
+      .icon-wrapper svg {
+        width: 72px;
+        height: 72px;
+      }
+      h1 {
+        font-size: 20px;
+      }
+      .desc {
+        font-size: 14px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="icon-wrapper">
+      <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter">
+        <path d="M24 6c7 4 16 5 16 5v15s-2 12-16 16.027C10 38 8 26 8 26V11s9-1 16-5Z"></path>
+        <path d="M17 17.4 31 31.8"></path>
+        <path d="M31 17.4 17 31.8"></path>
+      </svg>
+    </div>
+
+    <h1>访问受限</h1>
+    <p class="desc">请求已被拦截，请稍后再试...</p>
+
+	<div class="info-card">
+		<div class="info-row">
+			<span class="info-label">拦截原因</span>
+			<span class="info-value">安全防护规则</span>
+		</div>
+		<div class="info-row">
+			<span class="info-label">IP地址</span>
+			<span class="info-value">{{CLIENT_IP}}</span>
+		</div>
+		<div class="info-row">
+			<span class="info-label">请求时间</span>
+			<span class="info-value">{{REQUEST_TIME}}</span>
+		</div>
+	</div>
+  </div>
+
+  <div class="footer">
+    安全能力由 <a href="https://w7panel.com" target="_blank" rel="noopener">微擎面板</a> 驱动
+  </div>
+</body>
+</html>
