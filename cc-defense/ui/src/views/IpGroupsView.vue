@@ -9,7 +9,7 @@
     <a-modal :visible="!!draft" :title="draft?.existing ? '编辑 IP 组' : '新增 IP 组'" :footer="false" width="680px" @cancel="draft = null">
       <a-form v-if="draft" layout="vertical">
         <a-form-item label="名称"><a-input v-model="draft.name" maxlength="80" /></a-form-item>
-        <a-form-item label="CIDR（每行一个）"><a-textarea v-model="draft.cidrText" :auto-size="{ minRows: 4, maxRows: 10 }" placeholder="192.0.2.0/24&#10;2001:db8::/32" /></a-form-item>
+        <a-form-item label="CIDR（每行一个）"><template #label><span class="cidr-label">CIDR（每行一个）<a-link @click="addReservedIpv4"><icon-download class="download-icon" />IPv4保留地址</a-link></span></template><a-textarea v-model="draft.cidrText" :auto-size="{ minRows: 4, maxRows: 10 }" placeholder="192.0.2.0/24&#10;2001:db8::/32" /></a-form-item>
         <a-form-item label="附加地址（多条按或匹配）">
           <div class="regions">
             <div v-for="(region, index) in draft.regions" :key="index" class="region-row">
@@ -30,15 +30,22 @@
 import { buildMatch } from '@/utils/service-match.mjs'
 import { clone, persistPluginConfig, pluginState } from '@/utils/plugin-config'
 import RegionSelector from '@/components/RegionSelector.vue'
-import { IconPlus } from '@arco-design/web-vue/es/icon'
+import { IconDownload, IconPlus } from '@arco-design/web-vue/es/icon'
+
+const reservedIpv4Cidrs = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24', '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '240.0.0.0/4', '255.255.255.255/32']
 
 const columns = [{ title: '名称', dataIndex: 'name' }, { title: '内容', slotName: 'content' }, { title: '操作', slotName: 'operation', width: 130 }]
 
 export default {
-  components: { RegionSelector, IconPlus },
+  components: { RegionSelector, IconDownload, IconPlus },
   data() { return { groups: clone(pluginState.config.ip_groups || []), sharedGroups: pluginState.configScope === 'rule' ? clone(pluginState.sharedIpGroups) : [], draft: null, columns, saving: false, saveError: '' } },
   computed: { allGroups() { return [...this.sharedGroups, ...this.groups] } },
   methods: {
+    addReservedIpv4() {
+      const existing = new Set(this.draft.cidrText.split(/\r?\n/).map(value => value.trim()))
+      const missing = reservedIpv4Cidrs.filter(value => !existing.has(value))
+      if (missing.length) this.draft.cidrText += `${this.draft.cidrText && !this.draft.cidrText.endsWith('\n') ? '\n' : ''}${missing.join('\n')}`
+    },
     add() { this.draft = { id: `group-${Date.now()}`, name: '', cidrText: '', regions: [], existing: false } },
     edit(group) { this.draft = { ...clone(group), cidrText: (group.cidrs || []).join('\n'), regions: clone(group.regions || []), existing: true } },
     async confirm() {
@@ -70,5 +77,5 @@ export default {
 </script>
 
 <style scoped>
-.heading,.actions,.region-row{display:flex;align-items:center;gap:12px}.heading{justify-content:space-between;margin-bottom:16px}.heading h3{margin:0;font-size:16px}.actions{justify-content:flex-end}.regions{width:100%;display:grid;gap:10px}.page :deep(.arco-link + .arco-popconfirm){margin-left:12px}
+.cidr-label{display:inline-flex;align-items:center;gap:16px}.download-icon{margin-right:3px}.heading,.actions,.region-row{display:flex;align-items:center;gap:12px}.heading{justify-content:space-between;margin-bottom:16px}.heading h3{margin:0;font-size:16px}.actions{justify-content:flex-end}.regions{width:100%;display:grid;gap:10px}.page :deep(.arco-link + .arco-popconfirm){margin-left:12px}
 </style>
