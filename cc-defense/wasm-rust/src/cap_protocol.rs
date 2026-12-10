@@ -93,8 +93,8 @@ pub fn redeem(secret: &str, supplied: &str, body: &Value, state: &Value, ip: &st
 
 fn solution_parts(body: &Value) -> Option<(&[Value], &Value)> {
     let solutions = body["solutions"].as_array()?;
-    if solutions.len() != 4 || !body["instr"].is_object() { return None; }
-    Some((solutions, &body["instr"]))
+    if solutions.len() != 5 || !solutions[4]["instr"].is_object() { return None; }
+    Some((&solutions[..4], &solutions[4]["instr"]))
 }
 
 pub fn grant_id(secret: &str, supplied: &str, ip: &str, agent: &str, now_ms: u64) -> Option<String> {
@@ -108,12 +108,12 @@ pub fn grant_id(secret: &str, supplied: &str, ip: &str, agent: &str, now_ms: u64
 mod tests {
     use super::*;
     #[test]
-    fn widget_redeem_payload_uses_four_solutions_and_top_level_instr() {
-        let widget = json!({"solutions":[{"nonce":"1"},{"nonce":"2"},{"nonce":"3"},{"nonce":"4"}],"instr":{"d":"browser-data"}});
+    fn widget_redeem_payload_uses_four_nonces_and_fifth_instrumentation() {
+        let widget = json!({"solutions":[{"nonce":"1"},{"nonce":"2"},{"nonce":"3"},{"nonce":"4"},{"instr":{"d":"browser-data"}}]});
         let (solutions, instr) = solution_parts(&widget).unwrap();
         assert_eq!(solutions.len(), 4);
         assert_eq!(instr["d"], "browser-data");
-        assert!(solution_parts(&json!({"solutions":widget["solutions"],"instr":null})).is_none());
+        assert!(solution_parts(&json!({"solutions":[{"nonce":"1"},{"nonce":"2"},{"nonce":"3"},{"nonce":"4"}],"instr":{"d":"browser-data"}})).is_none());
         assert!(solution_parts(&json!({"solutions":[{"nonce":"1"}],"instr":{}})).is_none());
     }
     #[test]

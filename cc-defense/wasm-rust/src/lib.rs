@@ -243,7 +243,7 @@ impl HttpContext for Stream {
                 ("POST", cap_protocol::REDEEM_PATH) => {
                     if end_of_stream { send_json(400, &json!({"success":false,"error":"invalid_request"})); }
                     else { self.cap_redeem = true; }
-                    return Action::Pause;
+                    return if end_of_stream { Action::Pause } else { Action::Continue };
                 },
                 _ => send_json(405, &json!({"error":"unsupported_endpoint"})),
             }
@@ -357,6 +357,8 @@ impl HttpContext for Stream {
         self.cap_redeem_request(cfg, &body)
     }
     fn on_http_response_headers(&mut self, _: usize, _: bool) -> Action {
+        // The upstream may answer before Redis; hold its response until redeem sends the local reply.
+        if self.cap_redeem { return Action::Pause; }
         let local_response = LOCAL_RESPONSE.with(|responses| responses.borrow_mut().remove(&self.context_id));
         if !self.whitelisted && !local_response {
             if let Some(cfg) = &self.config {
