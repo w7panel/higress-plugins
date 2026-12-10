@@ -659,6 +659,7 @@ pub extern "C" fn proxy_on_redis_call_response(_plugin_context_id: u32, callout_
                 else { send_json(503, &json!({"error":"challenge_unavailable"})); }
             },
             CapPending::Redeem { config, body, ip, agent, now_ms, .. } => {
+                LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(context_id); });
                 match reply {
                     Some(Resp::Text(state)) => {
                         let result = serde_json::from_str::<serde_json::Value>(&state)
