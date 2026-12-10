@@ -57,7 +57,7 @@ const columns = {
   ],
   logs: [
     { title: '源 IP', slotName: 'source', width: 200 },
-    { title: '请求信息', slotName: 'request', width: 260 }, { title: '触发规则', slotName: 'rule', width: 260 },
+    { title: '请求信息', slotName: 'request' }, { title: '触发规则', slotName: 'rule', width: 260 },
     { title: '执行动作', dataIndex: 'action', width: 110 }, { title: '时间', dataIndex: 'time', width: 175 },
   ],
 }

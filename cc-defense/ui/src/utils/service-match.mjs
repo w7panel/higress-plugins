@@ -36,7 +36,7 @@ export function buildMatch(type, mode, value, all) {
     }
     const [ip, prefix, extra] = input.split('/')
     if (!validIp(ip) || extra !== undefined || (mode === 'exact' && prefix !== undefined) ||
-        (mode === 'range' && (prefix === undefined || !/^\d+$/.test(prefix) || Number(prefix) > (ip.includes(':') ? 128 : 32)))) throw new Error(mode === 'range' ? '请输入有效的 CIDR' : '请输入有效的 IP')
+        (mode === 'range' && prefix !== undefined && (!/^\d+$/.test(prefix) || Number(prefix) > (ip.includes(':') ? 128 : 32)))) throw new Error(mode === 'range' ? '请输入有效的 IP 或 CIDR' : '请输入有效的 IP')
     return { selector: selectors.ip[1], key: input }
   }
   if (mode === 'exact') return { selector: selectors[type][0], key: input }

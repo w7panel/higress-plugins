@@ -18,6 +18,8 @@ test('exact, prefix, regex and all-value rules use the correct selectors', () =>
 
 test('IP and CIDR modes reject the wrong value shape', () => {
   assert.equal(buildMatch('ip', 'exact', '192.0.2.1', false).key, '192.0.2.1')
+  assert.deepEqual(buildMatch('ip', 'range', '1.1.1.1', false), { selector: 'limit_by_per_ip', key: '1.1.1.1' })
+  assert.deepEqual(buildMatch('ip', 'range', '2001:db8::1', false), { selector: 'limit_by_per_ip', key: '2001:db8::1' })
   assert.equal(buildMatch('ip', 'range', '192.0.2.0/24', false).key, '192.0.2.0/24')
   assert.throws(() => buildMatch('ip', 'exact', '192.0.2.0/24', false), /IP/)
   assert.throws(() => buildMatch('ip', 'range', '192.0.2.0/33', false), /CIDR/)
