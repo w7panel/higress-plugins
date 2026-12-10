@@ -1,6 +1,6 @@
 <template>
   <section class="page">
-    <div class="row heading"><h3>黑白名单</h3><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增规则</a-button></div>
+    <div class="row heading"><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增规则</a-button></div>
     <a-table :columns="columns" :data="items" row-key="id" :pagination="false">
       <template #condition="{ record }">{{ typeNames[record.type] }} {{ record.type === 'limit_by_per_ip' ? clientIpSource : record.type.includes('consumer') ? 'x-mse-consumer' : record.name }} = {{ matchText(record) }}</template>
       <template #action="{ record }">{{ actionNames[record.action] }}</template>
@@ -14,7 +14,7 @@
       <template v-if="draft">
       <a-form layout="vertical">
         <a-form-item label="匹配条件">
-          <a-select popup-container=".arco-modal" v-model="draft.matchType" :disabled="draft.matchType === 'consumer'" @change="draft.name = ''; draft.matchValue = ''; draft.matchMode = 'exact'; draft.all = false">
+          <a-select popup-container=".arco-modal" v-model="draft.matchType" :disabled="draft.matchType === 'consumer'" @change="draft.name = ''; draft.matchValue = ''; draft.matchMode = draft.matchType === 'ip' ? 'range' : 'exact'; draft.all = false">
             <a-option value="header">请求 Header</a-option>
             <a-option value="param">请求 URL 参数</a-option>
             <a-option value="cookie">请求 Cookie</a-option>
@@ -30,7 +30,7 @@
           <template #label><span class="field-label">匹配值 <a-checkbox v-model="draft.all" :disabled="draft.matchType === 'consumer'">全量匹配</a-checkbox></span></template>
           <div class="match-fields">
             <a-select popup-container=".arco-modal" v-if="draft.matchType !== 'consumer'" v-model="draft.matchMode" :disabled="draft.all" @change="draft.matchValue = ''">
-              <template v-if="draft.matchType === 'ip'"><a-option value="exact">精准 IP 匹配</a-option><a-option value="range">IP 段匹配</a-option><a-option value="group">IP 组</a-option></template>
+              <template v-if="draft.matchType === 'ip'"><a-option value="range">IP 段匹配</a-option><a-option value="group">IP 组匹配</a-option></template>
               <template v-else><a-option value="exact">精准匹配</a-option><a-option value="prefix">前缀匹配</a-option><a-option value="regex">正则匹配</a-option></template>
             </a-select>
             <a-select popup-container=".arco-modal" v-if="draft.matchType === 'ip' && draft.matchMode === 'group'" v-model="draft.matchValue" :disabled="draft.all" placeholder="选择 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select>
@@ -82,7 +82,7 @@ export default {
   methods: {
     matchText(item) { return item.all ? '全量匹配' : item.matchMode === 'group' ? `IP 组：${this.ipGroups.find(group => group.id === item.matchValue)?.name || '已删除'}` : `${item.matchMode === 'prefix' ? '前缀：' : item.matchMode === 'regex' ? '正则：' : ''}${item.matchValue}` },
     add() { this.draft = { ...fresh(nextId([...(pluginState.config.rule_by_ip_items || []), ...(pluginState.config.rule_by_service_items || []), ...this.items])), editing: false } },
-    edit(item) { this.draft = { ...item, editing: true } },
+    edit(item) { this.draft = { ...item, editing: true }; if (item.matchType === 'ip' && item.matchMode === 'exact') { this.draft.matchMode = 'range'; this.draft.matchValue = `${item.matchValue}/${item.matchValue.includes(':') ? 128 : 32}` } },
     confirmDraft() {
       if (this.draft.matchType === 'ip') this.draft.name = ''
       if (!['consumer', 'ip'].includes(this.draft.matchType) && !this.draft.name?.trim()) return this.$message.error('请填写匹配名称')

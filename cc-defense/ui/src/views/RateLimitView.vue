@@ -2,7 +2,6 @@
   <section class="page">
     <a-alert v-if="!redisConfigured" type="warning">请先在系统配置中设置 Redis。</a-alert>
     <section class="settings">
-      <h3>开关配置</h3>
       <div class="setting-row"><strong>防护开关</strong><div class="row"><a-switch v-model="enabled" :disabled="followingGlobal" checked-text="开启" unchecked-text="关闭" @change="save" />
         <a-checkbox v-if="isDomain && followingGlobal" :model-value="true" @change="followingGlobal = false; enabled = true; save()">跟随全局</a-checkbox>
         <a-popconfirm v-else-if="isDomain" content="跟随全局会清除当前域名的 CC 规则，确定吗？" @ok="followingGlobal = true; save()">
@@ -52,7 +51,7 @@
     <a-modal :visible="!!draft" :title="draftTitle" :footer="false" :mask-closable="false" width="620px" @cancel="draft = null">
       <a-form v-if="draft" layout="vertical">
         <template v-if="draft.target === 'service' || draft.target === 'new-service'">
-          <a-form-item label="匹配类型"><a-select popup-container=".arco-modal" v-model="draft.matchType" :disabled="draft.target === 'service'" @change="draft.name = ''; draft.matchMode = 'exact'">
+          <a-form-item label="匹配类型"><a-select popup-container=".arco-modal" v-model="draft.matchType" :disabled="draft.target === 'service'" @change="draft.name = ''; draft.matchMode = draft.matchType === 'ip' ? 'range' : 'exact'; draft.matchValue = ''">
             <a-option v-if="draft.matchType === 'consumer'" value="consumer" disabled>Consumer（已有规则）</a-option>
             <a-option value="header">请求 Header</a-option><a-option value="param">请求 URL 参数</a-option><a-option value="cookie">请求 Cookie</a-option><a-option value="ip">请求源 IP</a-option>
           </a-select></a-form-item>
@@ -65,7 +64,7 @@
           <template #label><span class="field-label">匹配值 <a-checkbox v-model="draft.all" :disabled="draft.matchType === 'consumer'">全量匹配</a-checkbox></span></template>
           <div class="inline">
             <a-select popup-container=".arco-modal" v-if="draft.matchType !== 'consumer'" v-model="draft.matchMode" :disabled="draft.all">
-              <template v-if="draft.matchType === 'ip'"><a-option value="exact">精准 IP 匹配</a-option><a-option value="range">IP 段匹配</a-option><a-option value="group">IP 组</a-option></template>
+              <template v-if="draft.matchType === 'ip'"><a-option value="range">IP 段匹配</a-option><a-option value="group">IP 组匹配</a-option></template>
               <template v-else><a-option value="exact">精准匹配</a-option><a-option value="prefix">前缀匹配</a-option><a-option value="regex">正则匹配</a-option></template>
             </a-select>
             <a-select popup-container=".arco-modal" class="match-value" v-if="draft.matchType === 'ip' && draft.matchMode === 'group'" v-model="draft.matchValue" :disabled="draft.all" placeholder="选择 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select>
@@ -166,7 +165,7 @@ export default {
     childText(child) { return `${child.all ? '全量匹配' : `值为 ${child.matchMode === 'group' ? this.ipGroups.find(group => group.id === child.matchValue)?.name || '已删除的 IP 组' : child.matchValue}`} 时，${periods.find(item => item.value === child.period)?.label}达到 ${child.value}` },
     openIp(item) { this.draft = withPeriod({ ...item, penalty_seconds: item.value ? item.penalty_seconds : 300, target: 'ip' }) },
     openService(rule) { this.draft = rule ? { ...rule, matchType: rule.selector.includes('consumer') ? 'consumer' : readMatch(rule.selector, rule.limit_keys[0]?.key || '').type, target: 'service' } : withPeriod({ target: 'new-service', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', period: 'query_per_second', value: 1, penalty_seconds: 300, action: 'block' }) },
-    openChild(rule, child) { this.draft = child ? withPeriod({ ...child, matchType: rule.selector.includes('consumer') ? 'consumer' : readMatch(rule.selector, child.key).type, matchValue: rule.selector.includes('consumer') ? child.key : child.matchValue, all: rule.selector.includes('consumer') ? false : child.all, target: 'child', ruleId: rule.id, childIndex: rule.limit_keys.indexOf(child) }) : withPeriod({ target: 'new-child', matchType: rule.selector.includes('consumer') ? 'consumer' : readMatch(rule.selector, rule.limit_keys[0]?.key || '').type, matchMode: rule.limit_keys[0]?.matchMode || 'exact', matchValue: '', all: false, ruleId: rule.id, period: 'query_per_second', value: 1 }) },
+    openChild(rule, child) { this.draft = child ? withPeriod({ ...child, matchType: rule.selector.includes('consumer') ? 'consumer' : readMatch(rule.selector, child.key).type, matchValue: rule.selector.includes('consumer') ? child.key : child.matchValue, all: rule.selector.includes('consumer') ? false : child.all, target: 'child', ruleId: rule.id, childIndex: rule.limit_keys.indexOf(child) }) : withPeriod({ target: 'new-child', matchType: rule.selector.includes('consumer') ? 'consumer' : readMatch(rule.selector, rule.limit_keys[0]?.key || '').type, matchMode: rule.limit_keys[0]?.matchMode === 'exact' && rule.selector === 'limit_by_per_ip' ? 'range' : rule.limit_keys[0]?.matchMode || (rule.selector === 'limit_by_per_ip' ? 'range' : 'exact'), matchValue: '', all: false, ruleId: rule.id, period: 'query_per_second', value: 1 }); if (child && this.draft.matchType === 'ip' && child.matchMode === 'exact') { this.draft.matchMode = 'range'; this.draft.matchValue = `${child.matchValue}/${child.matchValue.includes(':') ? 128 : 32}` } },
     removeChild(rule, child) { if (rule.limit_keys.length <= 1) return this.$message.warning('至少保留一条子规则'); rule.limit_keys.splice(rule.limit_keys.indexOf(child), 1); this.save() },
     confirmDraft() {
       const d = this.draft
@@ -176,7 +175,7 @@ export default {
       if (['service', 'new-service'].includes(d.target) && !['consumer', 'ip'].includes(d.matchType) && !d.name.trim()) return this.$message.error('请填写匹配名称')
       if (d.target !== 'service' && (!Number.isInteger(Number(d.value)) || Number(d.value) < 1)) return this.$message.error('请填写正整数阈值')
       if (['child', 'new-child', 'new-service'].includes(d.target)) {
-        if (d.matchType === 'ip' && d.matchMode === 'group' && !this.ipGroups.some(group => group.id === d.matchValue)) return this.$message.error('请选择有效的 IP 组')
+        if (d.matchType === 'ip' && d.matchMode === 'group' && !d.all && !this.ipGroups.some(group => group.id === d.matchValue)) return this.$message.error('请选择有效的 IP 组')
         try {
           const match = d.matchType === 'consumer' ? { selector: d.target === 'new-service' ? 'limit_by_consumer' : this.serviceItems.find(item => item.id === d.ruleId)?.selector, key: d.matchValue.trim() } : buildMatch(d.matchType, d.matchMode, d.matchValue, d.all)
           if (!match.key) throw new Error('请填写匹配值')
@@ -217,19 +216,25 @@ export default {
     async save() {
       if (this.saving) { this.pendingSave = true; return }
       this.saving = true
+      const returningToGlobal = this.followingGlobal
       try {
         do { this.pendingSave = false; await this.persistCurrent() } while (this.pendingSave)
         this.saveError = ''
-      } catch (error) { this.pendingSave = false; this.saveError = error?.message || '保存失败' }
+        if (returningToGlobal) this.$message.success('已跟随全局')
+      } catch (error) {
+        this.pendingSave = false
+        if (returningToGlobal) this.$message.error(error?.message || '跟随全局失败')
+        else this.saveError = error?.message || '保存失败'
+      }
       finally { this.saving = false }
     },
     async persistCurrent() {
       const config = clone(pluginState.config)
       delete config.global_rule; delete config.rule_items; delete config.show_limit_quota_header
       if (this.followingGlobal) {
-        const clearPluginRuleConfig = getPluginProps().clearPluginRuleConfig
-        if (typeof clearPluginRuleConfig !== 'function') { this.followingGlobal = false; throw new Error('当前运行环境未提供 clearPluginRuleConfig') }
-        try { await clearPluginRuleConfig() }
+        const savePluginConfig = getPluginProps().savePluginConfig
+        if (typeof savePluginConfig !== 'function') { this.followingGlobal = false; throw new Error('当前运行环境未提供 savePluginConfig') }
+        try { await savePluginConfig({ rule_name: config.rule_name }, false) }
         catch (error) { this.followingGlobal = false; throw error }
         pluginState.config = { rule_name: config.rule_name }
         pluginState.enabled = pluginState.sharedEnabled

@@ -10,7 +10,10 @@ test('exact, prefix, regex and all-value rules use the correct selectors', () =>
   assert.deepEqual(readMatch(prefix.selector, prefix.key), { type: 'cookie', mode: 'prefix', value: 'a.b', all: false })
   assert.deepEqual(buildMatch('param', 'regex', '^a.+$', false), { selector: 'limit_by_per_param', key: 'regexp:^a.+$' })
   assert.deepEqual(buildMatch('header', 'exact', '', true), { selector: 'limit_by_per_header', key: '*' })
-  assert.deepEqual(buildMatch('ip', 'range', '', true), { selector: 'limit_by_per_ip', key: '0.0.0.0/0' })
+  for (const type of ['header', 'param', 'cookie']) {
+    for (const mode of ['exact', 'prefix', 'regex']) assert.deepEqual(buildMatch(type, mode, '', true), { selector: `limit_by_per_${type}`, key: '*' })
+  }
+  for (const mode of ['range', 'group']) assert.deepEqual(buildMatch('ip', mode, '', true), { selector: 'limit_by_per_ip', key: '0.0.0.0/0' })
 })
 
 test('IP and CIDR modes reject the wrong value shape', () => {

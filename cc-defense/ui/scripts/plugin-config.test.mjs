@@ -141,14 +141,14 @@ test('following global clears the Ingress override and local draft rules', async
     .replace('export default {', 'module.exports = {')
   const module = { exports: {} }
   runInNewContext(script, { module, pluginState, clone, getPluginProps, countEnabled, ipGroups, clientIpSource: () => '', IconPlus: {} })
-  let cleared = 0
-  globalThis.window = { $wujie: { props: { clearPluginRuleConfig: async () => { cleared += 1 } } } }
+  const saves = []
+  globalThis.window = { $wujie: { props: { savePluginConfig: async (config, enabled) => { saves.push({ config, enabled }) } } } }
   pluginState.config = { rule_name: 'own', rule_by_ip_items: [{ id: '10001' }] }
   pluginState.sharedEnabled = true
   pluginState.sharedProtectionMode = 'observe'
   const view = { redisConfigured: true, followingGlobal: true, enabled: true, ipItems: [{ id: '10001', configured: true }], serviceItems: [{ id: '10002' }] }
   await module.exports.methods.persistCurrent.call(view)
-  assert.equal(cleared, 1)
+  assert.deepEqual(JSON.parse(JSON.stringify(saves)), [{ config: { rule_name: 'own' }, enabled: false }])
   assert.equal(pluginState.followingGlobal, true)
   assert.equal(pluginState.config.rule_name, 'own')
   assert.equal(Object.keys(pluginState.config).length, 1)

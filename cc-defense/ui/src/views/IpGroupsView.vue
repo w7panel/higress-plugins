@@ -1,6 +1,6 @@
 <template>
   <section class="page">
-    <div class="heading"><h3>IP 组管理</h3><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增 IP 组</a-button></div>
+    <div class="heading"><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增 IP 组</a-button></div>
     <a-alert v-if="saveError" type="error">{{ saveError }}</a-alert>
     <a-table :data="allGroups" :columns="columns" row-key="id" :pagination="false">
       <template #content="{ record }">{{ (record.cidrs || []).length }} 个 CIDR，{{ (record.regions || []).length }} 个附加地址</template>
@@ -46,7 +46,7 @@ export default {
       const missing = reservedIpv4Cidrs.filter(value => !existing.has(value))
       if (missing.length) this.draft.cidrText += `${this.draft.cidrText && !this.draft.cidrText.endsWith('\n') ? '\n' : ''}${missing.join('\n')}`
     },
-    add() { this.draft = { id: `group-${Date.now()}`, name: '', cidrText: '', regions: [], existing: false } },
+    add() { this.draft = { id: `group-${Date.now().toString(36)}`, name: '', cidrText: '', regions: [], existing: false } },
     edit(group) { this.draft = { ...clone(group), cidrText: (group.cidrs || []).join('\n'), regions: clone(group.regions || []), existing: true } },
     async confirm() {
       const draft = this.draft

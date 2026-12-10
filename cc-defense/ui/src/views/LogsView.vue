@@ -19,7 +19,7 @@
     </a-tabs>
     <a-alert v-if="error" type="error">{{ error }}</a-alert>
     <a-table :columns="columns" :data="rows" :loading="loading" row-key="key" :pagination="false" :scroll="{ x: 960 }">
-      <template #source="{ record }">{{ record.sourceIp || '—' }} <a-link v-if="editableGroups.length && record.sourceIp" @click="addIp = record.sourceIp">加入 IP 组</a-link></template>
+      <template #source="{ record }">{{ record.sourceIp || '—' }} <a-link class="join-ip-group" v-if="editableGroups.length && record.sourceIp" @click="addIp = record.sourceIp">加入 IP 组</a-link></template>
       <template #request="{ record }">
         <div>{{ record.request }}</div>
         <small v-if="view === 'logs'">{{ record.method || '—' }} · {{ record.status || '—' }}</small>
@@ -131,4 +131,4 @@ export default {
 }
 </script>
 
-<style scoped>.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}.metrics-empty{display:flex;align-items:center;justify-content:center;min-height:360px}small{color:#86909c}.rule-detail{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.modal-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:20px}</style>
+<style scoped>.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}.metrics-empty{display:flex;align-items:center;justify-content:center;min-height:360px}small{color:#86909c}.rule-detail{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.modal-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:20px}.join-ip-group{opacity:0}:deep(.arco-table-tr:hover) .join-ip-group,:deep(.arco-table-tr:focus-within) .join-ip-group{opacity:1}@media(hover:none){.join-ip-group{opacity:1}}</style>
