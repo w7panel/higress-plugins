@@ -17,13 +17,13 @@
         <span>已启用防护规则：{{ enabledRuleCount }} 条</span>
         <span>已启用黑白名单：{{ blockRuleCount }} 条</span>
       </a-alert>
-    <div :class="{ disabled: followingGlobal || !redisConfigured }">
+    <div :class="{ disabled: followingGlobal || !redisConfigured }" :inert="followingGlobal || !redisConfigured">
       <section class="rule-section">
         <h3>基础防护 <small>按 IP 限流，只能编辑和开关</small></h3>
         <a-table :columns="basicColumns" :data="ipItems" row-key="id" :pagination="false">
           <template #id="{ record }">{{ record.id || '-' }}</template>
           <template #description="{ record }">{{ ipText(record) }}</template>
-          <template #state="{ record }"><a-switch v-model="record.enabled" :disabled="!record.value" @change="record.configured = true; save()" /></template>
+          <template #state="{ record }"><a-switch v-model="record.enabled" :disabled="!record.value || followingGlobal || !redisConfigured" @change="record.configured = true; save()" /></template>
           <template #operation="{ record }"><a-link @click="openIp(record)">编辑</a-link></template>
         </a-table>
       </section>
@@ -33,7 +33,7 @@
         </div>
         <a-table :columns="serviceColumns" :data="serviceRows" row-key="rowId" :row-class="record => record.child ? 'child-row' : ''" :pagination="false">
           <template #description="{ record }">{{ record.child ? childText(record.child) : serviceText(record.rule) }} <a-link v-if="!record.child" @click="openChild(record.rule)">添加子规则</a-link></template>
-          <template #state="{ record }"><a-switch v-if="!record.child" v-model="record.rule.enabled" @change="save" /></template>
+          <template #state="{ record }"><a-switch v-if="!record.child" v-model="record.rule.enabled" :disabled="followingGlobal || !redisConfigured" @change="save" /></template>
           <template #operation="{ record }"><div class="table-actions">
             <template v-if="record.child">
               <a-link @click="openChild(record.rule, record.child)">编辑</a-link>
