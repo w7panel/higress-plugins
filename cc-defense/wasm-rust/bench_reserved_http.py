@@ -110,7 +110,7 @@ def main():
         try:
             for mode in ("cidr", "xdb"):
                 group = {"id": "reserved", "name": "Reserved", "cidrs": CIDRS if mode == "cidr" else [], "regions": [] if mode == "cidr" else [{"field": "country", "value": "Reserved"}]}
-                config = {"rule_name": "cc-bench", "redis": {"service_name": "redis.invalid"}, "ip_source": "from-header-x-forwarded-for", "ip_groups": [group], "list_items": [{"id": "10001", "limit_by_per_ip": "", "limit_keys": [{"key": "group:reserved"}], "action": "block"}]}
+                config = {"rule_name": "cc-bench", "redis": {"service_name": "redis.invalid"}, "ip_source": "from-header-x-forwarded-for", "ip_groups": [group], "rule_by_blacklist_items": [{"id": "10001", "limit_by_per_ip": "", "limit_keys": [{"key": "group:reserved"}], "action": "block"}]}
                 yaml, count = re.subn(r"value: '\{\"useCRS\".*\}'", lambda _: "value: '" + json.dumps(config, separators=(",", ":")) + "'", template)
                 assert count == 1
                 config_file = path / f"{mode}.yaml"

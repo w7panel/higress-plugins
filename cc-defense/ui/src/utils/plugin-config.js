@@ -39,6 +39,8 @@ function createRuleName(length = 10) {
 
 function normalizePluginConfig(value) {
   const config = clone(value)
+  if (!Object.hasOwn(config, 'rule_by_blacklist_items') && config.list_items) config.rule_by_blacklist_items = config.list_items
+  delete config.list_items
   delete config.global_rule
   delete config.rule_items
   delete config.show_limit_quota_header
@@ -72,7 +74,7 @@ export function loadPluginState() {
   pluginState.sharedIpGroups = props.globalPluginConfig?.ip_groups || []
   pluginState.sharedEnabled = props.globalPluginEnabled !== false && props.globalPluginConfig?.local_disabled !== true
   pluginState.sharedProtectionMode = props.globalPluginConfig?.protection_mode || 'block'
-  pluginState.sharedConfig = clone(props.globalPluginConfig)
+  pluginState.sharedConfig = normalizePluginConfig(props.globalPluginConfig)
 }
 
 export const clientIpSource = () => pluginState.configScope === 'rule' ? pluginState.sharedIpSource : pluginState.config.ip_source || 'from-header-x-forwarded-for'
@@ -101,6 +103,7 @@ export function persistPluginConfig(config, keys) {
   delete saved.global_rule
   delete saved.rule_items
   delete saved.show_limit_quota_header
+  delete saved.list_items
   saved.rule_by_ip_items?.forEach(item => { delete item.ip_source })
   if (scope === 'rule') {
     delete saved.redis
@@ -109,8 +112,8 @@ export function persistPluginConfig(config, keys) {
     delete saved.error_status_codes
     delete saved.ip_source
   }
-  const hasRules = Boolean(saved.rule_by_ip_items?.length || saved.rule_by_service_items?.length || saved.list_items?.length)
-  const hadRules = Boolean(pluginState.config.rule_by_ip_items?.length || pluginState.config.rule_by_service_items?.length || pluginState.config.list_items?.length)
+  const hasRules = Boolean(saved.rule_by_ip_items?.length || saved.rule_by_service_items?.length || saved.rule_by_blacklist_items?.length)
+  const hadRules = Boolean(pluginState.config.rule_by_ip_items?.length || pluginState.config.rule_by_service_items?.length || pluginState.config.rule_by_blacklist_items?.length)
   const enabled = scope === 'rule' ? requestedEnabled || (hasRules && !hadRules && pluginState.config.local_disabled !== true) : requestedEnabled
   if (enabled) delete saved.local_disabled
   else saved.local_disabled = true

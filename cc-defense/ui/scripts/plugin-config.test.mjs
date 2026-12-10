@@ -3,6 +3,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { clone, countEnabled, getPluginProps, ipGroups, loadPluginState, persistPluginConfig, pluginState } from '../src/utils/plugin-config.js'
+import { buildMatch, readMatch } from '../src/utils/service-match.mjs'
 
 test('enabled rule counts include legacy rules and exclude disabled rules', () => {
   assert.equal(countEnabled([{ enabled: true }, { enabled: false }], [{}]), 2)
@@ -21,30 +22,66 @@ test('concurrent section saves keep both changes in order', async () => {
   } } }
   pluginState.configScope = 'global'
   pluginState.enabled = true
-  pluginState.config = { rule_by_ip_items: [], list_items: [] }
+  pluginState.config = { rule_by_ip_items: [], rule_by_blacklist_items: [] }
   await Promise.all([
     persistPluginConfig({ rule_by_ip_items: [{ id: '10001' }] }, ['rule_by_ip_items']),
-    persistPluginConfig({ list_items: [{ id: '10002' }] }, ['list_items']),
+    persistPluginConfig({ rule_by_blacklist_items: [{ id: '10002' }] }, ['rule_by_blacklist_items']),
   ])
   assert.equal(saved.length, 2)
   assert.equal(saved[1].rule_by_ip_items[0].id, '10001')
-  assert.equal(saved[1].list_items[0].id, '10002')
+  assert.equal(saved[1].rule_by_blacklist_items[0].id, '10002')
 })
 
 test('domain rules combine global and local IP groups', async () => {
   let saved
   globalThis.window = { $wujie: { props: {
     configScope: 'rule',
-    pluginConfig: { list_items: [], ip_groups: [{ id: 'local', name: 'old' }] },
-    globalPluginConfig: { ip_groups: [{ id: 'g1', name: 'shared' }], rule_by_ip_items: [{ id: '10001', enabled: true }], list_items: [{ id: '10002' }] },
+    pluginConfig: { rule_by_blacklist_items: [], ip_groups: [{ id: 'local', name: 'old' }] },
+    globalPluginConfig: { ip_groups: [{ id: 'g1', name: 'shared' }], rule_by_ip_items: [{ id: '10001', enabled: true }], rule_by_blacklist_items: [{ id: '10002' }] },
     savePluginConfig: async config => { saved = config },
   } } }
   loadPluginState()
   assert.deepEqual(ipGroups().map(group => group.id), ['g1', 'local'])
   assert.deepEqual(pluginState.sharedConfig.rule_by_ip_items.map(rule => rule.id), ['10001'])
-  assert.deepEqual(pluginState.sharedConfig.list_items.map(rule => rule.id), ['10002'])
+  assert.deepEqual(pluginState.sharedConfig.rule_by_blacklist_items.map(rule => rule.id), ['10002'])
   await persistPluginConfig({ ip_groups: [{ id: 'local', name: 'own' }] }, ['ip_groups'])
   assert.equal(saved.ip_groups[0].name, 'own')
+})
+
+test('legacy blacklist field migrates on save and keeps disabled entries', async () => {
+  let saved
+  globalThis.window = { $wujie: { props: {
+    pluginConfig: { list_items: [{ id: '10001', enabled: false, limit_by_header: 'x-user', limit_keys: [{ key: 'alice' }], action: 'block' }] },
+    savePluginConfig: async config => { saved = config },
+  } } }
+  loadPluginState()
+  assert.equal(pluginState.config.rule_by_blacklist_items[0].enabled, false)
+  await persistPluginConfig({}, [])
+  assert.equal(saved.list_items, undefined)
+  assert.equal(saved.rule_by_blacklist_items[0].id, '10001')
+  assert.equal(saved.rule_by_blacklist_items[0].enabled, false)
+})
+
+test('blacklist view creates prefixed IDs and persists each rule switch', async () => {
+  let saved
+  globalThis.window = { $wujie: { props: { savePluginConfig: async config => { saved = config } } } }
+  pluginState.configScope = 'global'
+  pluginState.enabled = true
+  pluginState.config = { rule_name: 'cc', rule_by_blacklist_items: [{ id: '10001', enabled: false, limit_by_header: 'x-user', limit_keys: [{ key: 'alice' }], action: 'block' }] }
+  const script = readFileSync(new URL('../src/views/BlockView.vue', import.meta.url), 'utf8')
+    .match(/<script>([\s\S]*?)<\/script>/)[1]
+    .replace(/^import .+$/gm, '')
+    .replace('export default {', 'module.exports = {')
+  const module = { exports: {} }
+  runInNewContext(script, { module, pluginState, clone, persistPluginConfig, buildMatch, readMatch, clientIpSource: () => '', ipGroups: () => [], IconPlus: {} })
+  const view = module.exports.data()
+  assert.equal(view.items[0].enabled, false)
+  module.exports.methods.add.call(view)
+  assert.equal(view.draft.id, 'blacklist-10001')
+  view.items[0].enabled = true
+  await module.exports.methods.persistCurrent.call(view)
+  assert.equal(saved.rule_by_blacklist_items[0].enabled, true)
+  assert.equal(saved.list_items, undefined)
 })
 
 test('retries a resource version conflict once', async () => {
@@ -65,7 +102,7 @@ test('first domain rule activates the domain policy', async () => {
   pluginState.configScope = 'rule'
   pluginState.enabled = false
   pluginState.config = { ip_groups: [{ id: 'g1', name: 'own' }] }
-  await persistPluginConfig({ list_items: [{ id: '10001' }] }, ['list_items'])
+  await persistPluginConfig({ rule_by_blacklist_items: [{ id: '10001' }] }, ['rule_by_blacklist_items'])
   assert.equal(enabled, true)
 })
 

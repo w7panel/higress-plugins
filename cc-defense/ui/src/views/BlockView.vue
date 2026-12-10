@@ -8,6 +8,7 @@
         <a-link @click="edit(record)">编辑</a-link>
         <a-link status="danger" @click="items.splice(items.indexOf(record), 1); save()">删除</a-link>
       </template>
+      <template #state="{ record }"><a-switch v-model="record.enabled" @change="save" /></template>
     </a-table>
     <a-alert v-if="saveError" type="error">{{ saveError }} <a-link @click="save">重试</a-link></a-alert>
     <a-modal :visible="!!draft" :title="draft?.editing ? '编辑黑白名单' : '新增黑白名单'" :footer="false" @cancel="draft = null">
@@ -50,13 +51,14 @@ import { clientIpSource, clone, ipGroups, persistPluginConfig, pluginState } fro
 import { buildMatch, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
-const fresh = id => ({ id, type: 'limit_by_header', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', value: '', action: 'block' })
-const nextId = items => { const used = new Set(items.map(item => String(item.id))); let id = 10001; while (used.has(String(id))) id += 1; return String(id) }
+const fresh = id => ({ id, enabled: true, type: 'limit_by_header', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', value: '', action: 'block' })
+const nextId = items => { const used = new Set(items.map(item => String(item.id))); let id = 10001; while (used.has(`blacklist-${id}`)) id += 1; return `blacklist-${id}` }
 const columns = [
   { title: 'ID', dataIndex: 'id', width: 160 },
   { title: '匹配条件', slotName: 'condition' },
   { title: '执行动作', slotName: 'action', width: 130 },
   { title: '操作', slotName: 'operation', width: 150 },
+  { title: '状态', slotName: 'state', width: 100 },
 ]
 
 export default {
@@ -70,18 +72,18 @@ export default {
       columns,
       typeNames: { limit_by_header: '请求 Header', limit_by_per_header: '请求 Header', limit_by_param: '请求 URL 参数', limit_by_per_param: '请求 URL 参数', limit_by_cookie: '请求 Cookie', limit_by_per_cookie: '请求 Cookie', limit_by_consumer: 'Consumer', limit_by_per_consumer: 'Consumer', limit_by_per_ip: '请求源 IP' },
       actionNames: { allow: '放行', block: '禁止访问', challenge: '人机验证' },
-      items: (pluginState.config.list_items || []).map((item, index) => {
+      items: (pluginState.config.rule_by_blacklist_items || []).map((item, index) => {
         const type = Object.keys(item).find(key => key.startsWith('limit_by_')) || 'limit_by_header'
         const value = item.limit_keys?.[0]?.key || ''
         const match = readMatch(type, value)
-        return { id: item.id || String(10001 + index), type, name: type === 'limit_by_per_ip' ? '' : item[type], value, matchType: type.includes('consumer') ? 'consumer' : match.type, matchMode: match.mode, matchValue: match.value, all: match.all, action: item.action || 'block' }
+        return { id: item.id || `blacklist-${10001 + index}`, enabled: item.enabled !== false, type, name: type === 'limit_by_per_ip' ? '' : item[type], value, matchType: type.includes('consumer') ? 'consumer' : match.type, matchMode: match.mode, matchValue: match.value, all: match.all, action: item.action || 'block' }
       }),
     }
   },
   computed: { clientIpSource, ipGroups },
   methods: {
     matchText(item) { return item.all ? '全量匹配' : item.matchMode === 'group' ? `IP 组：${this.ipGroups.find(group => group.id === item.matchValue)?.name || '已删除'}` : `${item.matchMode === 'prefix' ? '前缀：' : item.matchMode === 'regex' ? '正则：' : ''}${item.matchValue}` },
-    add() { this.draft = { ...fresh(nextId([...(pluginState.config.rule_by_ip_items || []), ...(pluginState.config.rule_by_service_items || []), ...this.items])), editing: false } },
+    add() { this.draft = { ...fresh(nextId(this.items)), editing: false } },
     edit(item) { this.draft = { ...item, editing: true }; if (item.matchType === 'ip' && item.matchMode === 'exact') { this.draft.matchMode = 'range'; this.draft.matchValue = `${item.matchValue}/${item.matchValue.includes(':') ? 128 : 32}` } },
     confirmDraft() {
       if (this.draft.matchType === 'ip') this.draft.name = ''
@@ -112,7 +114,7 @@ export default {
       finally { this.saving = false }
     },
     async persistCurrent() {
-      if (this.items.some(item => item.action === 'challenge') &&
+      if (this.items.some(item => item.enabled && item.action === 'challenge') &&
         !(pluginState.configScope === 'rule' ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.protocol === 'cap' && pluginState.config.challenge.secret)) {
         throw new Error('请先配置人机验证')
       }
@@ -122,8 +124,8 @@ export default {
         }
       }
       const config = clone(pluginState.config)
-      config.list_items = this.items.map(item => ({ id: item.id, [item.type]: item.type.includes('consumer') || item.type === 'limit_by_per_ip' ? '' : item.name, limit_keys: [{ key: item.value }], action: item.action }))
-      await persistPluginConfig(config, ['list_items'])
+      config.rule_by_blacklist_items = this.items.map(item => ({ id: item.id, enabled: item.enabled, [item.type]: item.type.includes('consumer') || item.type === 'limit_by_per_ip' ? '' : item.name, limit_keys: [{ key: item.value }], action: item.action }))
+      await persistPluginConfig(config, ['rule_by_blacklist_items'])
     },
   },
 }

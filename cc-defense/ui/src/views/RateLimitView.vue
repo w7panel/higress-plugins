@@ -151,7 +151,7 @@ export default {
       if (this.followingGlobal) return countEnabled(pluginState.sharedConfig.rule_by_ip_items || [], pluginState.sharedConfig.rule_by_service_items || [])
       return countEnabled(this.ipItems.filter(item => item.configured && item.value > 0), this.serviceItems)
     },
-    blockRuleCount() { return this.effectiveEnabled ? countEnabled((this.followingGlobal ? pluginState.sharedConfig : pluginState.config).list_items || []) : 0 },
+    blockRuleCount() { return this.effectiveEnabled ? countEnabled((this.followingGlobal ? pluginState.sharedConfig : pluginState.config).rule_by_blacklist_items || []) : 0 },
     redisConfigured() { return this.isDomain ? pluginState.sharedRedisConfigured : Boolean(pluginState.config?.redis?.service_name) },
     serviceRows() { return this.serviceItems.flatMap(rule => [{ rowId: rule.id, id: rule.id, rule }, ...rule.limit_keys.map((child, index) => ({ rowId: `${rule.id}-${index}`, id: '-', rule, child }))]) },
     draftTitle() { return this.draft?.target === 'ip' ? '编辑基础防护' : this.draft?.target?.includes('child') ? '编辑子规则' : '服务防护规则' },
@@ -184,7 +184,7 @@ export default {
       }
       if (d.target === 'ip') {
         const item = this.ipItems.find(item => item.id === d.id)
-        if (!d.id) d.id = ruleId([...this.ipItems, ...this.serviceItems, ...(pluginState.config.list_items || [])])
+        if (!d.id) d.id = ruleId([...this.ipItems, ...this.serviceItems, ...(pluginState.config.rule_by_blacklist_items || [])])
         Object.assign(item, d, { configured: true })
       }
       if (d.target === 'service') {
@@ -206,7 +206,7 @@ export default {
         if (existing) existing.limit_keys.push(child)
         else {
           if (this.serviceItems.length >= 10) return this.$message.error('最多创建 10 条主规则')
-          this.serviceItems.push({ id: ruleId([...this.ipItems, ...this.serviceItems, ...(pluginState.config.list_items || [])]), enabled: true,
+          this.serviceItems.push({ id: ruleId([...this.ipItems, ...this.serviceItems, ...(pluginState.config.rule_by_blacklist_items || [])]), enabled: true,
             selector: d.selector, name: d.name, action: d.action, penalty_seconds: Number(d.penalty_seconds), limit_keys: [child] })
         }
       }
@@ -247,9 +247,9 @@ export default {
       } else {
         if (!this.redisConfigured) throw new Error('请先在系统配置中设置 Redis')
         config.protection_mode = this.mode
-        const otherIds = new Set([...this.serviceItems, ...(config.list_items || [])].map(item => item.id))
+        const otherIds = new Set([...this.serviceItems, ...(config.rule_by_blacklist_items || [])].map(item => item.id))
         for (const item of this.ipItems.filter(item => item.configured && item.value > 0)) {
-          if (otherIds.has(item.id)) item.id = ruleId([...this.ipItems, ...this.serviceItems, ...(config.list_items || [])])
+          if (otherIds.has(item.id)) item.id = ruleId([...this.ipItems, ...this.serviceItems, ...(config.rule_by_blacklist_items || [])])
           otherIds.add(item.id)
         }
         config.rule_by_ip_items = this.ipItems.filter(item => item.configured && item.value > 0).map(item => ({
@@ -266,7 +266,7 @@ export default {
       const oldEnabled = pluginState.enabled
       try {
         pluginState.enabled = this.enabled
-        await persistPluginConfig(config, ['rule_by_ip_items', 'rule_by_service_items', 'list_items', 'protection_mode'])
+        await persistPluginConfig(config, ['rule_by_ip_items', 'rule_by_service_items', 'rule_by_blacklist_items', 'protection_mode'])
         if (!this.followingGlobal) this.enabled = pluginState.enabled
       } catch (error) { pluginState.enabled = oldEnabled; throw error }
     },

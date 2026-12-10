@@ -4,11 +4,11 @@
 
 ## 配置
 
-系统配置维护 Redis、人机验证、故障模式、`error_status_codes`（默认 `[403,404]`）和 `ip_source`（默认 `from-header-x-forwarded-for`）。域名配置维护 `rule_name`、`protection_mode`、`rule_by_ip_items`、`rule_by_service_items` 与 `list_items`，并继承系统配置的客户端 IP 来源和错误页状态码。旧字段 `global_rule`、`rule_items`、`show_limit_quota_header` 已废弃，网关会拒绝旧配置。
+系统配置维护 Redis、人机验证、故障模式、`error_status_codes`（默认 `[403,404]`）和 `ip_source`（默认 `from-header-x-forwarded-for`）。域名配置维护 `rule_name`、`protection_mode`、`rule_by_ip_items`、`rule_by_service_items` 与 `rule_by_blacklist_items`，并继承系统配置的客户端 IP 来源和错误页状态码。旧字段 `global_rule`、`rule_items`、`show_limit_quota_header` 已废弃，网关会拒绝旧配置。
 
 `rule_by_ip_items` 是按 IP 的基础防护规则。每条包含稳定 `id`、`enabled`、一个阈值、`penalty_seconds` 和 `action`。阈值前缀 `query_`、`intercept_`、`error_` 分别统计访问、拦截和错误页次数。客户端 IP 来源（`from-header-x-forwarded-for` 或 `from-remote-addr`）和错误页状态码由系统配置统一设置。
 
-`rule_by_service_items` 最多 10 条主规则。每条包含稳定 `id`、匹配类型及名称、`enabled`、`action`、`penalty_seconds`，以及 1–100 条 `limit_keys` 子规则。相同类型和名称的新增规则在界面中合并为子规则。服务规则的子阈值使用 `query_` 系列。`list_items` 继续保存黑白名单，白名单优先于禁止访问，禁止访问优先于人机验证。源 IP 规则以 `limit_by_per_ip: ""` 表示匹配类型，IP 来源统一取系统配置的 `ip_source`。
+`rule_by_service_items` 最多 10 条主规则。每条包含稳定 `id`、匹配类型及名称、`enabled`、`action`、`penalty_seconds`，以及 1–100 条 `limit_keys` 子规则。相同类型和名称的新增规则在界面中合并为子规则。服务规则的子阈值使用 `query_` 系列。`rule_by_blacklist_items` 保存黑白名单，新规则 ID 使用 `blacklist-` 前缀，每条可单独设置 `enabled`。白名单优先于禁止访问，禁止访问优先于人机验证。旧 `list_items` 配置仍可读取，界面保存时改写为新字段。源 IP 规则以 `limit_by_per_ip: ""` 表示匹配类型，IP 来源统一取系统配置的 `ip_source`。
 
 全局配置的 `ip_groups` 保存全局 IP 组，域名规则可另存本域名的 `ip_groups`，运行时合并使用。每组包含稳定 `id`、`name`、`cidrs`（每项必须为 CIDR）和 `regions`。附加地址格式为 `{ "field": "country|province|city|isp", "value": "CN", "exclude": false }`；国家使用 ip2region 的国家代码（旧名称仍兼容），城市可附带 `province` 限定省份，省市和未分组 ISP 按 ip2region 的名称匹配；分组 ISP 可附带 `isp_type`，按 `ui/src/utils/isp-groups.json` 中列出的全部原始名称匹配。运营商选择器提供基础运营商、云厂商/IDC、港澳台运营商、其他运营商，以及“其他”中的全部原始名称。多个 CIDR 和附加地址是或关系，先匹配 CIDR。前端选择项由 `ui/scripts/generate-region-options.py` 从内置 IPv4/IPv6 xdb 生成，更新数据库后需重新运行该脚本。源 IP 规则使用 `limit_keys[].key: "group:<组 ID>"` 引用。删除组后，引用它的规则不会匹配，需同步修改规则。ip2region IPv4/IPv6 xdb 数据来自 [ip2region](https://github.com/lionsoul2014/ip2region) 的 `babade7432a50f33f683d30ff9f2872ce9d4ca67` 提交，许可证见 `wasm-rust/assets/IP2REGION-LICENSE.md`。
 

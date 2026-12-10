@@ -199,7 +199,7 @@ impl Stream {
 fn list_action(cfg: &Config, value_for: impl Fn(&str, &str) -> Option<String>) -> Option<(ListAction, String)> {
     let mut blocked = None;
     let mut challenged = None;
-    for item in &cfg.list_items {
+    for item in &cfg.rule_by_blacklist_items {
         if !item.rule.enabled { continue; }
         let Some((kind, name)) = item.rule.selector() else { continue };
         let Some(value) = value_for(kind, name) else { continue };
@@ -744,16 +744,21 @@ mod tests {
     }
     #[test]
     fn whitelist_wins_even_when_blacklist_comes_first() {
-        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"list_items":[{"id":"10001","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"block"},{"id":"10002","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"allow"}]}"#).unwrap();
+        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_blacklist_items":[{"id":"10001","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"block"},{"id":"10002","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"allow"}]}"#).unwrap();
         assert_eq!(list_action(&cfg, |_, _| Some("alice".into())).map(|v| v.0), Some(ListAction::Allow));
         assert_eq!(list_action(&cfg, |_, _| Some("bob".into())), None);
     }
     #[test]
+    fn disabled_blacklist_rule_does_not_match() {
+        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_blacklist_items":[{"id":"blacklist-10001","enabled":false,"limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"allow"},{"id":"blacklist-10002","enabled":true,"limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"block"}]}"#).unwrap();
+        assert_eq!(list_action(&cfg, |_, _| Some("alice".into())), Some((ListAction::Block, "blacklist-10002".into())));
+    }
+    #[test]
     fn list_challenge_matches_and_block_takes_priority() {
-        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"challenge":{"secret":"abcdefghijklmnopqrstuvwxyz012345"},"list_items":[{"id":"10001","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"challenge"}]}"#).unwrap();
+        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"challenge":{"secret":"abcdefghijklmnopqrstuvwxyz012345"},"rule_by_blacklist_items":[{"id":"10001","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"challenge"}]}"#).unwrap();
         assert_eq!(list_action(&cfg, |_, _| Some("alice".into())).map(|v| v.0), Some(ListAction::Challenge));
         assert_eq!(list_action(&cfg, |_, _| Some("bob".into())), None);
-        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"challenge":{"secret":"abcdefghijklmnopqrstuvwxyz012345"},"list_items":[{"id":"10001","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"challenge"},{"id":"10002","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"block"}]}"#).unwrap();
+        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"challenge":{"secret":"abcdefghijklmnopqrstuvwxyz012345"},"rule_by_blacklist_items":[{"id":"10001","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"challenge"},{"id":"10002","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"block"}]}"#).unwrap();
         assert_eq!(list_action(&cfg, |_, _| Some("alice".into())).map(|v| v.0), Some(ListAction::Block));
     }
     #[test]

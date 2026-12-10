@@ -8,7 +8,7 @@ pub struct Config {
     pub redis: Redis,
     #[serde(default)] pub rule_by_ip_items: Vec<IpRule>,
     #[serde(default)] pub rule_by_service_items: Vec<Rule>,
-    #[serde(default)] pub list_items: Vec<ListRule>,
+    #[serde(default, alias = "list_items")] pub rule_by_blacklist_items: Vec<ListRule>,
     #[serde(default)] pub ip_groups: Vec<IpGroup>,
     #[serde(default)] pub protection_mode: ProtectionMode,
     #[serde(default)] pub local_disabled: bool,
@@ -210,7 +210,7 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
     let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let object = value.as_object_mut().ok_or("configuration must be an object")?;
     reject_old_fields(object)?;
-    let has_default_rules = ["rule_by_ip_items", "rule_by_service_items", "list_items"].into_iter().any(|key| object.get(key)
+    let has_default_rules = ["rule_by_ip_items", "rule_by_service_items", "rule_by_blacklist_items", "list_items"].into_iter().any(|key| object.get(key)
             .is_some_and(|value| !value.as_array().is_some_and(|items| items.is_empty())));
     let Some(rules) = object.remove("_rules_") else {
         return Ok(Policies { default: if has_default_rules { Some(parse_value(value)?) } else { None }, routes: HashMap::new() });
@@ -284,13 +284,13 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
             }
         }
     }
-    for item in &cfg.list_items {
+    for item in &cfg.rule_by_blacklist_items {
         if item.rule.id.trim().is_empty() || !ids.insert(&item.rule.id) { return Err("duplicate or empty rule ID".into()); }
         validate_rule(&item.rule)?;
     }
     let challenge_enabled = cfg.protection_mode != ProtectionMode::Observe && (cfg.rule_by_ip_items.iter().any(|i| i.enabled && i.threshold.action == Action::Challenge)
         || cfg.rule_by_service_items.iter().any(|r| r.enabled && r.action == Action::Challenge)
-        || cfg.list_items.iter().any(|i| i.rule.enabled && i.action == ListAction::Challenge));
+        || cfg.rule_by_blacklist_items.iter().any(|i| i.rule.enabled && i.action == ListAction::Challenge));
     if challenge_enabled && cfg.challenge.secret.len() < 32 {
         return Err("challenge.secret must have at least 32 bytes".into());
     }
@@ -424,14 +424,14 @@ mod tests {
     }
     #[test]
     fn groups_match_cidr_then_region_and_inversion() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_source":"from-remote-addr","ip_groups":[{"id":"g1","name":"Australia","cidrs":["192.0.2.0/24"],"regions":[{"field":"country","value":"Australia"}]},{"id":"g2","name":"Outside Australia","regions":[{"field":"country","value":"Australia","exclude":true}]}],"list_items":[{"id":"10001","limit_by_per_ip":"","limit_keys":[{"key":"group:g1"}],"action":"block"},{"id":"10002","limit_by_per_ip":"","limit_keys":[{"key":"group:g2"}],"action":"allow"}]}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_source":"from-remote-addr","ip_groups":[{"id":"g1","name":"Australia","cidrs":["192.0.2.0/24"],"regions":[{"field":"country","value":"Australia"}]},{"id":"g2","name":"Outside Australia","regions":[{"field":"country","value":"Australia","exclude":true}]}],"rule_by_blacklist_items":[{"id":"10001","limit_by_per_ip":"","limit_keys":[{"key":"group:g1"}],"action":"block"},{"id":"10002","limit_by_per_ip":"","limit_keys":[{"key":"group:g2"}],"action":"allow"}]}"#;
         let cfg = parse(raw).unwrap();
         assert_eq!(cfg.ip_source, "from-remote-addr");
-        assert!(cfg.list_items[0].rule.match_value("192.0.2.1", &cfg.ip_groups).is_some());
-        assert!(cfg.list_items[0].rule.match_value("1.2.3.4", &cfg.ip_groups).is_some());
-        assert!(cfg.list_items[0].rule.match_value("2.2.21.1", &cfg.ip_groups).is_none());
-        assert!(cfg.list_items[1].rule.match_value("2.2.21.1", &cfg.ip_groups).is_some());
-        assert!(cfg.list_items[1].rule.match_value("1.2.3.4", &cfg.ip_groups).is_none());
+        assert!(cfg.rule_by_blacklist_items[0].rule.match_value("192.0.2.1", &cfg.ip_groups).is_some());
+        assert!(cfg.rule_by_blacklist_items[0].rule.match_value("1.2.3.4", &cfg.ip_groups).is_some());
+        assert!(cfg.rule_by_blacklist_items[0].rule.match_value("2.2.21.1", &cfg.ip_groups).is_none());
+        assert!(cfg.rule_by_blacklist_items[1].rule.match_value("2.2.21.1", &cfg.ip_groups).is_some());
+        assert!(cfg.rule_by_blacklist_items[1].rule.match_value("1.2.3.4", &cfg.ip_groups).is_none());
     }
     #[test]
     fn groups_match_country_code_and_city_with_province() {
@@ -454,23 +454,23 @@ mod tests {
     }
     #[test]
     fn route_inherits_global_groups() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_source":"from-remote-addr","ip_groups":[{"id":"g1","name":"example","cidrs":["192.0.2.0/24"]}],"_rules_":[{"rule_name":"domain","_match_route_":["route-1"],"ip_groups":[{"id":"g2","name":"local","cidrs":["198.51.100.0/24"]}],"list_items":[{"id":"10001","limit_by_per_ip":"","limit_keys":[{"key":"group:g1"}],"action":"block"},{"id":"10002","limit_by_per_ip":"","limit_keys":[{"key":"group:g2"}],"action":"block"}]}]}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_source":"from-remote-addr","ip_groups":[{"id":"g1","name":"example","cidrs":["192.0.2.0/24"]}],"_rules_":[{"rule_name":"domain","_match_route_":["route-1"],"ip_groups":[{"id":"g2","name":"local","cidrs":["198.51.100.0/24"]}],"rule_by_blacklist_items":[{"id":"10001","limit_by_per_ip":"","limit_keys":[{"key":"group:g1"}],"action":"block"},{"id":"10002","limit_by_per_ip":"","limit_keys":[{"key":"group:g2"}],"action":"block"}]}]}"#;
         let policies = parse_policies(raw).unwrap();
         assert!(policies.default.is_none());
         let route = &policies.routes["route-1"];
         assert_eq!(route.ip_source, "from-remote-addr");
-        assert!(route.list_items[0].rule.match_value("192.0.2.1", &route.ip_groups).is_some());
-        assert!(route.list_items[1].rule.match_value("198.51.100.1", &route.ip_groups).is_some());
+        assert!(route.rule_by_blacklist_items[0].rule.match_value("192.0.2.1", &route.ip_groups).is_some());
+        assert!(route.rule_by_blacklist_items[1].rule.match_value("198.51.100.1", &route.ip_groups).is_some());
     }
     #[test]
     fn enabled_route_can_have_zero_rules() {
-        let raw = br#"{"redis":{"service_name":"redis"},"_rules_":[{"_match_route_":["default/empty"],"rule_name":"empty","protection_mode":"block","rule_by_ip_items":[],"rule_by_service_items":[],"list_items":[]}]}"#;
+        let raw = br#"{"redis":{"service_name":"redis"},"_rules_":[{"_match_route_":["default/empty"],"rule_name":"empty","protection_mode":"block","rule_by_ip_items":[],"rule_by_service_items":[],"rule_by_blacklist_items":[]}]}"#;
         let policies = parse_policies(raw).unwrap();
         assert!(policies.default.is_none());
         let route = &policies.routes["default/empty"];
         assert!(route.rule_by_ip_items.is_empty());
         assert!(route.rule_by_service_items.is_empty());
-        assert!(route.list_items.is_empty());
+        assert!(route.rule_by_blacklist_items.is_empty());
     }
     #[test]
     fn zero_penalty_disables_punishment() {
@@ -481,18 +481,18 @@ mod tests {
     }
     #[test]
     fn list_needs_no_rate_threshold_and_consumer_matches_upstream() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"list_items":[{"id":"10001","limit_by_consumer":"","limit_keys":[{"key":"customer-a"}],"action":"allow"}]}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_blacklist_items":[{"id":"10001","limit_by_consumer":"","limit_keys":[{"key":"customer-a"}],"action":"allow"}]}"#;
         let cfg = parse(raw).unwrap();
-        assert!(cfg.list_items[0].rule.match_value("customer-a", &cfg.ip_groups).is_some());
-        assert!(cfg.list_items[0].rule.match_value("customer-b", &cfg.ip_groups).is_none());
+        assert!(cfg.rule_by_blacklist_items[0].rule.match_value("customer-a", &cfg.ip_groups).is_some());
+        assert!(cfg.rule_by_blacklist_items[0].rule.match_value("customer-b", &cfg.ip_groups).is_none());
     }
     #[test]
     fn list_uses_service_match_modes() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"list_items":[{"id":"10001","limit_by_per_header":"x-user","limit_keys":[{"key":"regexp:^team-"}],"action":"block"},{"id":"10002","limit_by_per_cookie":"session","limit_keys":[{"key":"*"}],"action":"allow"}]}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_blacklist_items":[{"id":"10001","limit_by_per_header":"x-user","limit_keys":[{"key":"regexp:^team-"}],"action":"block"},{"id":"10002","limit_by_per_cookie":"session","limit_keys":[{"key":"*"}],"action":"allow"}]}"#;
         let cfg = parse(raw).unwrap();
-        assert!(cfg.list_items[0].rule.match_value("team-a", &cfg.ip_groups).is_some());
-        assert!(cfg.list_items[0].rule.match_value("other", &cfg.ip_groups).is_none());
-        assert!(cfg.list_items[1].rule.match_value("anything", &cfg.ip_groups).is_some());
+        assert!(cfg.rule_by_blacklist_items[0].rule.match_value("team-a", &cfg.ip_groups).is_some());
+        assert!(cfg.rule_by_blacklist_items[0].rule.match_value("other", &cfg.ip_groups).is_none());
+        assert!(cfg.rule_by_blacklist_items[1].rule.match_value("anything", &cfg.ip_groups).is_some());
     }
     #[test]
     fn dynamic_regex_is_compiled_once_and_matches_literal_prefix() {
@@ -511,7 +511,7 @@ mod tests {
     }
     #[test]
     fn list_challenge_requires_shared_secret() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"list_items":[{"id":"10001","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"challenge"}]}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_blacklist_items":[{"id":"10001","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"challenge"}]}"#;
         assert!(parse(raw).unwrap_err().contains("challenge.secret"));
     }
     #[test]
@@ -559,11 +559,16 @@ mod tests {
     }
     #[test]
     fn accepts_ui_rule_shape_and_rejects_duplicate_ids() {
-        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"protection_mode":"observe","rule_by_ip_items":[{"id":"10001","enabled":false,"ip_source":"from-header-x-forwarded-for","query_per_second":10,"penalty_seconds":600}],"rule_by_service_items":[{"id":"10002","enabled":true,"limit_by_header":"x-user","action":"block","penalty_seconds":0,"limit_keys":[{"key":"alice","query_per_second":1}]}],"list_items":[{"id":"10003","limit_by_header":"x-user","limit_keys":[{"key":"bob"}],"action":"allow"}]}"#;
+        let raw = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"protection_mode":"observe","rule_by_ip_items":[{"id":"10001","enabled":false,"ip_source":"from-header-x-forwarded-for","query_per_second":10,"penalty_seconds":600}],"rule_by_service_items":[{"id":"10002","enabled":true,"limit_by_header":"x-user","action":"block","penalty_seconds":0,"limit_keys":[{"key":"alice","query_per_second":1}]}],"rule_by_blacklist_items":[{"id":"10003","limit_by_header":"x-user","limit_keys":[{"key":"bob"}],"action":"allow"}]}"#;
         let cfg = parse(raw).unwrap();
         assert_eq!(cfg.protection_mode, ProtectionMode::Observe);
         assert_eq!(cfg.rule_by_service_items[0].id, "10002");
         let duplicate = String::from_utf8(raw.to_vec()).unwrap().replace(r#""id":"10003""#, r#""id":"10002""#);
         assert!(parse(duplicate.as_bytes()).unwrap_err().contains("rule ID"));
+    }
+    #[test]
+    fn legacy_list_field_remains_active_until_saved_in_new_shape() {
+        let policies = parse_policies(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"list_items":[{"id":"10001","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"allow"}]}"#).unwrap();
+        assert_eq!(policies.default.unwrap().rule_by_blacklist_items.len(), 1);
     }
 }
