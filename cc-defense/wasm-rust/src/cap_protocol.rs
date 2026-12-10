@@ -78,19 +78,23 @@ pub fn redeem(secret: &str, supplied: &str, body: &Value, state: &Value, ip: &st
     if state["binding"] != binding(ip, agent) || state["exp"].as_u64().is_none_or(|exp| exp < now_ms) {
         return Ok(None);
     }
-    let Some(solutions) = body["solutions"].as_array() else { return Ok(None) };
-    if solutions.len() != 5 { return Ok(None); }
-    if !cap_hashwx::verify(state["hashwx"].as_array().ok_or("missing hashwx state")?, &solutions[..4])? {
+    let Some((solutions, instr)) = solution_parts(body) else { return Ok(None) };
+    if !cap_hashwx::verify(state["hashwx"].as_array().ok_or("missing hashwx state")?, solutions)? {
         return Ok(None);
     }
-    let Some(instr) = solutions[4]["instr"].as_object() else { return Ok(None) };
-    if !cap_instrumentation::verify(&state["instrumentation"], &Value::Object(instr.clone()), now_ms)? {
+    if !cap_instrumentation::verify(&state["instrumentation"], instr, now_ms)? {
         return Ok(None);
     }
     let expiry = now_ms.saturating_add(GRANT_TTL * 1000);
     Ok(Some(json!({"success":true,"token":token(secret, &json!({
         "kind":"grant","n":id,"iat":now_ms,"exp":expiry,"binding":binding(ip, agent)
     })),"expires":expiry})))
+}
+
+fn solution_parts(body: &Value) -> Option<(&[Value], &Value)> {
+    let solutions = body["solutions"].as_array()?;
+    if solutions.len() != 4 || !body["instr"].is_object() { return None; }
+    Some((solutions, &body["instr"]))
 }
 
 pub fn grant_id(secret: &str, supplied: &str, ip: &str, agent: &str, now_ms: u64) -> Option<String> {
@@ -103,6 +107,15 @@ pub fn grant_id(secret: &str, supplied: &str, ip: &str, agent: &str, now_ms: u64
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn widget_redeem_payload_uses_four_solutions_and_top_level_instr() {
+        let widget = json!({"solutions":[{"nonce":"1"},{"nonce":"2"},{"nonce":"3"},{"nonce":"4"}],"instr":{"d":"browser-data"}});
+        let (solutions, instr) = solution_parts(&widget).unwrap();
+        assert_eq!(solutions.len(), 4);
+        assert_eq!(instr["d"], "browser-data");
+        assert!(solution_parts(&json!({"solutions":widget["solutions"],"instr":null})).is_none());
+        assert!(solution_parts(&json!({"solutions":[{"nonce":"1"}],"instr":{}})).is_none());
+    }
     #[test]
     fn token_rejects_tampering_and_wrong_client() {
         let secret = "abcdefghijklmnopqrstuvwxyz012345";

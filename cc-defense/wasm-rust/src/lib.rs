@@ -217,7 +217,7 @@ fn ip_rule_key(item: &config::IpRule, ip: &str) -> String {
 }
 
 impl HttpContext for Stream {
-    fn on_http_request_headers(&mut self, _: usize, _: bool) -> Action {
+    fn on_http_request_headers(&mut self, _: usize, end_of_stream: bool) -> Action {
         let route = self.get_property(vec!["route_name"]).ok().flatten()
             .and_then(|bytes| String::from_utf8(bytes).ok());
         self.config = self.policies.as_ref().and_then(|policies| select_config(policies, route.as_deref()));
@@ -241,7 +241,9 @@ impl HttpContext for Stream {
                 },
                 ("POST", cap_protocol::CHALLENGE_PATH) if !path.contains("wasm=0") => return self.cap_challenge(cfg),
                 ("POST", cap_protocol::REDEEM_PATH) => {
-                    self.cap_redeem = true; return Action::Continue;
+                    if end_of_stream { send_json(400, &json!({"success":false,"error":"invalid_request"})); }
+                    else { self.cap_redeem = true; }
+                    return Action::Pause;
                 },
                 _ => send_json(405, &json!({"error":"unsupported_endpoint"})),
             }
