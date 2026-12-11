@@ -8,9 +8,12 @@ const script = source.match(/<script>([\s\S]*?)<\/script>/)?.[1].replace(/^impor
 const module = { exports: {} }
 const pluginState = { config: { rule_name: 'cc' }, configScope: 'global' }
 let saved
+let randomCalls = 0
+const mockMath = Object.create(Math)
+mockMath.random = () => randomCalls++ < 10 ? 0 : 0.1
 runInNewContext(script, {
   module, pluginState, clone: value => JSON.parse(JSON.stringify(value)), ipGroups: () => [{ id: 'g1', name: 'trusted', cidrs: ['192.0.2.0/24'] }],
-  persistPluginConfig: async value => { saved = value; return value }, buildMatch, readMatch, IconPlus: {},
+  persistPluginConfig: async value => { saved = value; return value }, buildMatch, readMatch, IconPlus: {}, Math: mockMath,
 })
 
 const component = module.exports
@@ -24,5 +27,21 @@ google.configured = true
 await component.methods.save.call(state)
 assert.equal(saved.rule_by_spider_items.length, 1)
 assert.equal(saved.rule_by_spider_items[0].limit_by_per_header, 'user-agent')
-assert.equal(saved.rule_by_spider_items[0].limit_keys[0].query_per_minute, 60)
+assert.deepEqual(JSON.parse(JSON.stringify(saved.rule_by_spider_items[0].limit_keys)), [{ key: 'regexp:Googlebot' }])
 assert.equal(saved.rule_by_spider_items[0].trusted_ip_collection, false)
+
+const newState = { ...component.data(), ipGroups: state.ipGroups, save() {} }
+newState.items.push({ id: 'spider-aaaaaaaaaa' })
+component.methods.add.call(newState)
+newState.draft.value = 'NewBot'
+component.methods.confirm.call(newState)
+assert.equal(newState.items.at(-1).id, 'spider-cccccccccc')
+assert.match(newState.items.at(-1).id, /^spider-[a-z]{10}$/)
+assert.equal(randomCalls, 20)
+
+pluginState.config.rule_by_spider_items = [{ id: 'spider-legacy', enabled: true, limit_by_header: 'user-agent', limit_keys: [{ key: 'OldBot', query_per_minute: 60 }], action: 'block' }]
+const legacyState = { ...component.data(), ipGroups: state.ipGroups, save() {} }
+const legacy = legacyState.items.find(item => item.id === 'spider-legacy')
+component.methods.edit.call(legacyState, legacy)
+component.methods.confirm.call(legacyState)
+assert.equal(legacyState.items.find(item => item.value === 'OldBot').id, 'spider-legacy')

@@ -36,4 +36,9 @@ body {
   min-height: 100%;
   background: #fff;
 }
+
+.plugin-page .arco-table-td .arco-link + .arco-link,
+.plugin-page .arco-table-td .arco-link + .arco-popconfirm {
+  margin-left: 12px;
+}
 </style>

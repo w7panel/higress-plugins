@@ -1,7 +1,7 @@
 # 爬虫治理
 
-`rule_by_spider_items` 使用固定的 `User-Agent` 请求头。每条规则有一个精准、前缀或正则匹配值，一个 `query_per_*` 阈值、惩罚秒数和 `block` / `challenge` 动作。预置常见爬虫和 AI Bot 规则默认关闭；启用时才保存，不可删除预置行。
+`rule_by_spider_items` 使用固定的 `User-Agent` 请求头。每条规则有一个精准、前缀或正则匹配值，以及 `block` / `challenge` 动作；匹配后立即执行动作，不计数限流。旧规则中的阈值字段仍可读取，但不再影响爬虫规则。预置常见爬虫和 AI Bot 规则默认关闭；启用时才保存，不可删除预置行。
 
-开启 `ip_group_enabled` 后，User-Agent 和指定的已有非空 IP 组都匹配才执行限流。`trusted_ip_collection` 可独立开启；它在 UA 命中的请求上异步查询 PTR，按配置的完整域名后缀匹配。`verification: fcrdns` 还会查询对应 A/AAAA 记录并确认包含原 IP。验证成功后写入 Redis 集合，IP 组增强验证会同时检查静态组和该集合。DNS 失败或验证不通过时不采集；DNS 查询不暂停原请求。
+开启 `ip_group_enabled` 后，User-Agent 和指定的已有非空 IP 组都匹配才执行动作。`trusted_ip_collection` 可独立开启；它在 UA 命中的请求上异步查询 PTR，按配置的完整域名后缀匹配。`verification: fcrdns` 还会查询对应 A/AAAA 记录并确认包含原 IP。验证成功后写入 Redis 集合，IP 组增强验证会同时检查静态组和该集合。DNS 失败或验证不通过时不采集；DNS 查询不暂停原请求。
 
 采集默认关闭。使用前在系统配置中填写支持 Google DNS JSON 格式 `/resolve` 接口的 DoH 上游 Cluster 和 Host；例如安装 Chart 时设置 `doh.enabled=true`、`doh.host=dns.google`，系统配置填 `outbound|443||dns.google` 与 `dns.google`。如使用其他服务，需要先在网关建立对应上游，并确保支持 `/resolve?name=...&type=PTR|A|AAAA`。启用采集的规则必须指定已存在的非空 IP 组和至少一个点号开头的域名后缀。可信 IP 按组 ID 存储在 Redis 集合中，不会改写静态配置。

@@ -92,10 +92,10 @@ def main():
             "ip_groups": [{"id": "trusted", "name": "trusted", "cidrs": ["192.0.2.0/24"]}],
             "rule_by_blacklist_items": [{"id": "allow-spider-test", "limit_by_header": "x-allow", "limit_keys": [{"key": "yes"}], "action": "allow"}],
             "rule_by_spider_items": [{"id": "spider-googlebot", "limit_by_per_header": "user-agent",
-                "limit_keys": [{"key": "regexp:Googlebot", "query_per_minute": 1}], "action": "block",
+                "limit_keys": [{"key": "regexp:Googlebot"}], "action": "block",
                 "ip_group_enabled": True, "ip_group_id": "trusted", "trusted_ip_collection": True,
                 "verification": "fcrdns", "domain_suffixes": [".googlebot.com"]},
-                {"id": "spider-ptr", "limit_by_header": "user-agent", "limit_keys": [{"key": "PtrBot", "query_per_minute": 100}],
+                {"id": "spider-ptr", "limit_by_header": "user-agent", "limit_keys": [{"key": "PtrBot"}],
                  "action": "block", "ip_group_id": "trusted", "trusted_ip_collection": True, "verification": "ptr", "domain_suffixes": [".googlebot.com"]}],
         }
         template = TEMPLATE.read_text().replace('direct_response: {status: 200, body: {inline_string: "upstream-ok"}}', 'route: {cluster: test_backend}')
@@ -129,7 +129,7 @@ def main():
             else:
                 raise RuntimeError("Envoy did not become ready: " + docker("logs", name))
             first, second = request(port, "192.0.2.1"), request(port, "192.0.2.1")
-            assert (first, second) == (200, 403), ((first, second), docker("logs", name))
+            assert (first, second) == (403, 403), ((first, second), docker("logs", name))
             assert [request(port, "192.0.2.7", allow=True) for _ in range(3)] == [200, 200, 200]
             dynamic_first = request(port, "198.51.100.1")
             assert dynamic_first == 200, (dynamic_first, docker("logs", name))
@@ -139,7 +139,6 @@ def main():
                 time.sleep(.1)
             group_key = subprocess.check_output(["redis-cli", "-h", gateway_ip, "-p", str(redis_port), "KEYS", "cc:spider-group:*"], text=True, env={**os.environ, "REDISCLI_AUTH": password}).strip()
             assert group_key
-            assert request(port, "198.51.100.1") == 200
             assert request(port, "198.51.100.1") == 403
             assert request(port, "198.51.100.2") == 200
             assert request(port, "198.51.100.2", agent="Other") == 200
@@ -153,7 +152,7 @@ def main():
             assert request(port, "198.51.100.5", agent="PtrBot", allow=True) == 200
             time.sleep(2)
             assert subprocess.check_output(["redis-cli", "-h", gateway_ip, "-p", str(redis_port), "SISMEMBER", group_key, "198.51.100.5"], text=True, env={**os.environ, "REDISCLI_AUTH": password}).strip() == "0"
-            assert request(port, "198.51.100.5", agent="PtrBot") == 200
+            assert request(port, "198.51.100.5", agent="PtrBot") == 403
             for _ in range(30):
                 member = subprocess.check_output(["redis-cli", "-h", gateway_ip, "-p", str(redis_port), "SISMEMBER", group_key, "198.51.100.5"], text=True, env={**os.environ, "REDISCLI_AUTH": password}).strip()
                 if member == "1":

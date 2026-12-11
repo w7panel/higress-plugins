@@ -351,9 +351,8 @@ fn spider_matches(cfg: &Config, agent: &str, ip: &str) -> (Vec<Match>, Vec<(Stri
     for item in &cfg.rule_by_spider_items {
         if !item.rule.enabled { continue; }
         let Some(key) = item.rule.match_value(agent, &cfg.ip_groups) else { continue };
-        let Some((count, window)) = key.threshold.quota() else { continue };
-        let entry = Match { key: format!("spider:{}:{window}:{ip}", item.rule.id), rule_id: item.rule.id.clone(),
-            detail: format!("User-Agent = {}", key.key), count, window, penalty: item.rule.penalty_seconds,
+        let entry = Match { key: format!("spider:{}", item.rule.id), rule_id: item.rule.id.clone(),
+            detail: format!("User-Agent = {}", key.key), count: 1, window: 1, penalty: 0,
             action: item.rule.action.clone(), probe: false, stop: true };
         if !item.ip_group_enabled || parsed_ip.is_some_and(|ip| cfg.ip_group_matches(&item.ip_group_id, ip)) { matched.push(entry); }
         else { dynamic.push((item.ip_group_id.clone(), entry)); }
@@ -479,6 +478,7 @@ impl HttpContext for Stream {
         let cookie_valid = challenge::cookie_valid(&self.get_http_request_header("cookie").ok().flatten().unwrap_or_default(),
             &cfg.challenge.secret, &ip, &agent, now, cfg.challenge.ttl_seconds);
         let pending = Pending { context_id: self.context_id, config: cfg, matches, cookie_valid, log_ip, counter_ip, path, authority, method, route_namespace };
+        if spider_match_index(&pending.matches).is_some() { return dispatch_rate(pending); }
         if dynamic.is_empty() { dispatch_rate(pending) }
         else { dispatch_group_check(GroupPending { ip: pending.counter_ip.clone(), pending, remaining: dynamic }) }
     }
@@ -681,7 +681,6 @@ return out
 const EVENT_SCRIPT: &str = "for i=1,#KEYS do local n=redis.call('INCR',KEYS[i]); if n==1 then redis.call('EXPIRE',KEYS[i],tonumber(ARGV[i])) end end return 1";
 const NONCE_SCRIPT: &str = "if redis.call('SET',KEYS[1],'1','NX','EX',120) then return 1 else return 0 end";
 
-#[cfg(target_arch = "wasm32")]
 fn emit_event(pending: &Pending, index: usize, action: &str, status: u32) {
     let event = json!({
         "log_type": "cc_event",
@@ -718,6 +717,7 @@ fn rate_query(cfg: &Config, matches: &[Match]) -> Vec<u8> {
 
 fn dispatch_rate(pending: Pending) -> Action {
     if pending.matches.is_empty() { return Action::Continue; }
+    if let Some(index) = spider_match_index(&pending.matches) { return respond_spider(pending, index); }
     let query = rate_query(&pending.config, &pending.matches);
     match redis_call(&cluster_name(&pending.config), &query) {
         Ok(callout) => { PENDING.with(|calls| { calls.borrow_mut().insert(callout, pending); }); Action::Pause },
@@ -729,6 +729,38 @@ fn dispatch_rate(pending: Pending) -> Action {
             } else { Action::Continue }
         },
     }
+}
+
+fn spider_match_index(matches: &[Match]) -> Option<usize> {
+    matches.iter().position(|item| item.key.starts_with("spider:"))
+}
+
+fn respond_spider(mut pending: Pending, index: usize) -> Action {
+    let cfg = &pending.config;
+    if cfg.protection_mode == ProtectionMode::Observe {
+        emit_event(&pending, index, "observe", 0);
+        pending.matches.remove(index);
+        return dispatch_rate(pending);
+    }
+    let matched = &pending.matches[index];
+    if matched.action == RuleAction::Challenge && pending.cookie_valid {
+        pending.matches.remove(index);
+        return dispatch_rate(pending);
+    }
+    if matched.action == RuleAction::Challenge && !cfg.challenge.ready() {
+        hostcalls::send_http_response(503, vec![], Some(b"Challenge configuration required")).ok();
+        return Action::Pause;
+    }
+    let body = if matched.action == RuleAction::Challenge {
+        challenge::page(&cfg.challenge.level, &pending.path)
+    } else {
+        blocked_page(&pending.log_ip, hostcalls::get_current_time().unwrap_or_else(|_| std::time::SystemTime::now()))
+    };
+    count_ip_event(cfg, &pending.counter_ip, Some(403), true);
+    LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(pending.context_id); });
+    emit_event(&pending, index, if matched.action == RuleAction::Challenge { "challenge" } else { "block" }, 403);
+    hostcalls::send_http_response(403, vec![("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store")], Some(body.as_bytes())).ok();
+    Action::Pause
 }
 
 fn dispatch_group_check(mut state: GroupPending) -> Action {
@@ -1021,7 +1053,8 @@ mod tests {
         assert!(spider_matches(&cfg, "Other", "192.0.2.1").0.is_empty());
         let (static_rules, dynamic_rules) = spider_matches(&cfg, "Googlebot", "192.0.2.1");
         assert_eq!(static_rules.len(), 1);
-        assert_eq!(static_rules[0].count, 2);
+        assert_eq!(static_rules[0].count, 1);
+        assert_eq!(static_rules[0].penalty, 0);
         assert_eq!(static_rules[0].action, RuleAction::Challenge);
         assert!(dynamic_rules.is_empty());
         let (static_rules, dynamic_rules) = spider_matches(&cfg, "Googlebot", "198.51.100.1");

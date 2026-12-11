@@ -334,9 +334,6 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
         if item.rule.selector().is_none_or(|(kind, name)| !["header", "per_header"].contains(&kind) || !name.eq_ignore_ascii_case("user-agent")) || item.rule.limit_keys.len() != 1 {
             return Err("spider rule needs one user-agent value".into());
         }
-        if item.rule.limit_keys.iter().any(|key| validate_threshold(&key.threshold).is_err() || key.threshold.counter_kind() != CounterKind::Query) {
-            return Err("spider rule needs one query threshold".into());
-        }
         if (item.ip_group_enabled || item.trusted_ip_collection) && !cfg.ip_groups.iter().any(|group| group.id == item.ip_group_id) {
             return Err("spider rule needs an existing nonempty IP group".into());
         }
@@ -690,13 +687,15 @@ mod tests {
         assert_eq!(policies.default.unwrap().rule_by_blacklist_items.len(), 1);
     }
     #[test]
-    fn spider_rules_require_ua_threshold_and_existing_group_for_collection() {
+    fn spider_rules_require_ua_and_existing_group_for_collection() {
         let mut value = serde_json::json!({
             "rule_name":"cc", "redis":{"service_name":"redis"},
             "doh_cluster":"outbound|443||dns.google", "doh_authority":"dns.google",
             "ip_groups":[{"id":"g1","name":"trusted","cidrs":["192.0.2.0/24"]}],
             "rule_by_spider_items":[{"id":"spider-googlebot","limit_by_per_header":"user-agent","limit_keys":[{"key":"regexp:Googlebot","query_per_minute":10}],"action":"block","ip_group_enabled":true,"ip_group_id":"g1","trusted_ip_collection":true,"verification":"fcrdns","domain_suffixes":[".googlebot.com"]}]
         });
+        assert!(parse_value(value.clone()).is_ok());
+        value["rule_by_spider_items"][0]["limit_keys"][0].as_object_mut().unwrap().remove("query_per_minute");
         assert!(parse_value(value.clone()).is_ok());
         value["rule_by_spider_items"][0]["ip_group_id"] = "missing".into();
         assert!(parse_value(value.clone()).unwrap_err().contains("IP group"));
