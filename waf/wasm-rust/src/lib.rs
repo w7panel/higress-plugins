@@ -101,17 +101,6 @@ fn client_ip(source: &str, remote: IpAddr, xff: Option<&str>) -> String {
     remote.to_string()
 }
 
-fn cc_verification_path(path: &str) -> bool {
-    matches!(path.split('?').next(), Some(
-        "/.well-known/cc-defense/verify"
-        | "/.well-known/cc-defense/cap/challenge"
-        | "/.well-known/cc-defense/cap/redeem"
-        | "/.well-known/cc-defense/cap/cap.min.js"
-        | "/.well-known/cc-defense/cap/hashwx.wasm"
-        | "/.well-known/cc-defense/cap/cap_wasm_bg.wasm"
-    ))
-}
-
 fn blocked_page(ip: &str, now: std::time::SystemTime) -> String {
     let ip = ip.parse::<std::net::IpAddr>().map(|ip| ip.to_string()).unwrap_or_default();
     let time = time::OffsetDateTime::from(now)
@@ -377,10 +366,6 @@ impl HttpContext for Stream {
         let Ok(Some(path)) = self.get_http_request_header(":path") else {
             return Self::refuse(500);
         };
-        if cc_verification_path(&path) {
-            self.disabled = true;
-            return Action::Continue;
-        }
         let Ok(Some(method)) = self.get_http_request_header(":method") else {
             return Self::refuse(500);
         };
@@ -531,21 +516,7 @@ impl HttpContext for Stream {
 
 #[cfg(test)]
 mod event_tests {
-    use super::{cc_verification_path, client_ip, is_websocket_request, packet_summary, websocket_tunnel_established};
-
-    #[test]
-    fn only_cc_verification_endpoints_bypass_waf() {
-        for path in ["/.well-known/cc-defense/verify", "/.well-known/cc-defense/cap/challenge",
-            "/.well-known/cc-defense/cap/redeem", "/.well-known/cc-defense/cap/cap.min.js",
-            "/.well-known/cc-defense/cap/hashwx.wasm", "/.well-known/cc-defense/cap/cap_wasm_bg.wasm"] {
-            assert!(cc_verification_path(path));
-            assert!(cc_verification_path(&format!("{path}?x=1")));
-        }
-        for path in ["/.well-known/cc-defense/", "/.well-known/cc-defense/other",
-            "/.well-known/cc-defense/cap/challenge/", "/.well-known/cc-defenseX/cap/challenge"] {
-            assert!(!cc_verification_path(path));
-        }
-    }
+    use super::{client_ip, is_websocket_request, packet_summary, websocket_tunnel_established};
 
     #[test]
     fn xff_first_ip_becomes_coraza_remote_addr() {
