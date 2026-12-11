@@ -53,7 +53,13 @@ import { buildMatch, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
 const fresh = id => ({ id, enabled: true, type: 'limit_by_header', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', value: '', encrypt_css: true, encrypt_js: true })
-const nextId = items => { const used = new Set(items.map(item => String(item.id))); let id = 10001; while (used.has(`obfuscator-${id}`)) id += 1; return `obfuscator-${id}` }
+const nextId = items => {
+  const used = new Set(items.map(item => item.id))
+  let id
+  do { id = `obfuscator-${Array.from({ length: 10 }, () => 'abcdefghijklmnopqrstuvwxyz'[Math.floor(Math.random() * 26)]).join('')}` }
+  while (used.has(id))
+  return id
+}
 const columns = [
   { title: 'ID', dataIndex: 'id', width: 160 },
   { title: '匹配条件', slotName: 'condition' },
