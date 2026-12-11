@@ -86,6 +86,7 @@ pub struct IpGroup {
     pub id: String,
     pub name: String,
     #[serde(default)] pub cidrs: Vec<String>,
+    #[serde(skip)] parsed_cidrs: OnceCell<Vec<Option<ParsedCidr>>>,
     #[serde(default)] pub regions: Vec<RegionRule>,
 }
 
@@ -107,10 +108,14 @@ fn isp_aliases(isp_type: &str, name: &str) -> Option<&'static Vec<String>> {
 }
 
 impl IpGroup {
-    fn matches(&self, ip: &str) -> bool {
-        if self.cidrs.iter().any(|cidr| ip_matches(cidr, ip)) { return true; }
+    #[cfg(test)]
+    fn matches(&self, ip: &str) -> bool { ip.parse().is_ok_and(|ip| self.matches_ip(ip)) }
+
+    fn matches_ip(&self, ip: IpAddr) -> bool {
+        if self.parsed_cidrs.get_or_init(|| self.cidrs.iter().map(|cidr| ParsedCidr::parse(cidr)).collect())
+            .iter().any(|cidr| cidr.as_ref().is_some_and(|cidr| cidr.matches(ip))) { return true; }
         if self.regions.is_empty() { return false; }
-        let Some(region) = crate::ip_region::lookup(ip) else { return false; };
+        let Some(region) = crate::ip_region::lookup_ip(ip) else { return false; };
         let parts: Vec<_> = region.split('|').collect();
         self.regions.iter().any(|rule| {
             let index = match rule.field.as_str() { "country" => 0, "province" => 1, "city" => 2, "isp" => 3, _ => return false };
@@ -160,6 +165,7 @@ pub struct LimitKey {
     pub key: String,
     #[serde(flatten)] pub threshold: Threshold,
     #[serde(skip)] regex: OnceCell<Regex>,
+    #[serde(skip)] parsed_cidr: OnceCell<Option<ParsedCidr>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -267,6 +273,7 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
             group.regions.iter().any(|rule| !["country", "province", "city", "isp"].contains(&rule.field.as_str()) || rule.value.trim().is_empty() || rule.province.as_ref().is_some_and(|name| rule.field != "city" || name.trim().is_empty()) || rule.isp_type.as_ref().is_some_and(|kind| rule.field != "isp" || isp_aliases(kind, &rule.value).is_none())) {
             return Err("invalid IP group".into());
         }
+        group.parsed_cidrs.get_or_init(|| group.cidrs.iter().map(|cidr| ParsedCidr::parse(cidr)).collect());
     }
     let mut ids = std::collections::HashSet::new();
     for item in &cfg.rule_by_ip_items {
@@ -324,6 +331,9 @@ fn validate_rule(rule: &Rule) -> Result<(), String> {
     for item in &rule.limit_keys {
         if item.key.is_empty() { return Err("rule value is empty".into()); }
         if rule.limit_by_per_ip.is_some() && !item.key.strip_prefix("group:").map_or_else(|| ip_valid(&item.key), |id| !id.trim().is_empty()) { return Err("invalid CIDR or IP group".into()); }
+        if rule.limit_by_per_ip.is_some() && !item.key.starts_with("group:") {
+            item.parsed_cidr.get_or_init(|| ParsedCidr::parse(&item.key));
+        }
         if item.key.starts_with("regexp:") {
             Regex::new(&item.key[7..]).map_err(|e| e.to_string())?;
         }
@@ -346,8 +356,11 @@ impl Rule {
 
     pub fn match_value<'a>(&'a self, value: &str, groups: &[IpGroup]) -> Option<&'a LimitKey> {
         let (kind, _) = self.selector()?;
+        let ip = if kind == "per_ip" { value.parse::<IpAddr>().ok() } else { None };
         self.limit_keys.iter().find(|item| match kind {
-            "per_ip" => item.key.strip_prefix("group:").map_or_else(|| ip_matches(&item.key, value), |id| groups.iter().find(|group| group.id == id).is_some_and(|group| group.matches(value))),
+            "per_ip" => ip.is_some_and(|ip| item.key.strip_prefix("group:").map_or_else(
+                || item.parsed_cidr.get_or_init(|| ParsedCidr::parse(&item.key)).as_ref().is_some_and(|cidr| cidr.matches(ip)),
+                |id| groups.iter().find(|group| group.id == id).is_some_and(|group| group.matches_ip(ip)))),
             "per_header" | "per_param" | "per_cookie" | "per_consumer" =>
                 item.key == "*" || item.key.strip_prefix("regexp:")
                     .is_some_and(|pattern| item.regex.get_or_init(|| Regex::new(pattern).expect("validated regex")).is_match(value)),
@@ -356,32 +369,39 @@ impl Rule {
     }
 }
 
-fn ip_matches(cidr: &str, value: &str) -> bool {
-    let Ok(ip) = value.parse::<IpAddr>() else { return false };
-    let (network, prefix) = cidr.split_once('/').unwrap_or((cidr, ""));
-    let Ok(net) = network.parse::<IpAddr>() else { return false };
-    if prefix.is_empty() { return net == ip; }
-    let Ok(bits) = prefix.parse::<u32>() else { return false };
-    match (net, ip) {
-        (IpAddr::V4(a), IpAddr::V4(b)) if bits <= 32 => {
-            let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
-            u32::from(a) & mask == u32::from(b) & mask
+#[derive(Clone, Debug)]
+enum ParsedCidr { V4(u32, u32), V6(u128, u128) }
+
+impl ParsedCidr {
+    fn parse(value: &str) -> Option<Self> {
+        let (network, prefix) = value.split_once('/').unwrap_or((value, ""));
+        let ip = network.parse::<IpAddr>().ok()?;
+        let bits = if prefix.is_empty() && !value.contains('/') {
+            if ip.is_ipv4() { 32 } else { 128 }
+        } else { prefix.parse::<u32>().ok()? };
+        match ip {
+            IpAddr::V4(ip) if bits <= 32 => {
+                let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
+                Some(Self::V4(u32::from(ip) & mask, mask))
+            }
+            IpAddr::V6(ip) if bits <= 128 => {
+                let mask = if bits == 0 { 0 } else { u128::MAX << (128 - bits) };
+                Some(Self::V6(u128::from(ip) & mask, mask))
+            }
+            _ => None,
         }
-        (IpAddr::V6(a), IpAddr::V6(b)) if bits <= 128 => {
-            let mask = if bits == 0 { 0 } else { u128::MAX << (128 - bits) };
-            u128::from(a) & mask == u128::from(b) & mask
+    }
+
+    fn matches(&self, ip: IpAddr) -> bool {
+        match (self, ip) {
+            (Self::V4(network, mask), IpAddr::V4(ip)) => u32::from(ip) & *mask == *network,
+            (Self::V6(network, mask), IpAddr::V6(ip)) => u128::from(ip) & *mask == *network,
+            _ => false,
         }
-        _ => false,
     }
 }
 
-fn ip_valid(value: &str) -> bool {
-    let (network, prefix) = value.split_once('/').unwrap_or((value, ""));
-    let Ok(ip) = network.parse::<IpAddr>() else { return false };
-    if prefix.is_empty() { return !value.contains('/'); }
-    let Ok(bits) = prefix.parse::<u32>() else { return false };
-    bits <= if ip.is_ipv4() { 32 } else { 128 }
-}
+fn ip_valid(value: &str) -> bool { ParsedCidr::parse(value).is_some() }
 
 #[cfg(test)]
 mod tests {
@@ -397,6 +417,7 @@ mod tests {
         let group = IpGroup {
             id: "reserved".into(), name: "Reserved".into(),
             cidrs: if mode == "cidr" { RESERVED_CIDRS.iter().map(|v| (*v).into()).collect() } else { vec![] },
+            parsed_cidrs: OnceCell::new(),
             regions: if mode == "xdb" { vec![RegionRule { field: "country".into(), value: "Reserved".into(), province: None, isp_type: None, exclude: false }] } else { vec![] },
         };
         for (index, ip) in BENCH_IPS.iter().enumerate() {
@@ -412,6 +433,26 @@ mod tests {
         }
         println!("RESULT mode={mode} count={count} hits={hits} elapsed_ns={}", start.elapsed().as_nanos());
     }
+    #[test]
+    fn cidrs_are_preparsed_per_config_and_match_each_request_ip() {
+        let raw = r#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_groups":[{"id":"g","name":"v6","cidrs":["2001:db8::/32"]}],"rule_by_blacklist_items":[{"id":"1","limit_by_per_ip":"","limit_keys":[{"key":"192.0.2.0/24"},{"key":"group:g"},{"key":"198.51.100.7"}],"action":"block"}]}"#;
+        let cfg = parse(raw.as_bytes()).unwrap();
+        let rule = &cfg.rule_by_blacklist_items[0].rule;
+        assert!(cfg.ip_groups[0].parsed_cidrs.get().is_some());
+        assert!(rule.limit_keys[0].parsed_cidr.get().is_some());
+        assert!(rule.limit_keys[2].parsed_cidr.get().is_some());
+        for (ip, expected) in [("192.0.2.1", true), ("192.0.3.1", false), ("2001:db8::1", true),
+            ("2001:db9::1", false), ("198.51.100.7", true), ("198.51.100.8", false), ("invalid", false)] {
+            assert_eq!(rule.match_value(ip, &cfg.ip_groups).is_some(), expected, "{ip}");
+        }
+        let updated = parse(raw.replace("192.0.2.0/24", "203.0.113.0/24").as_bytes()).unwrap();
+        let updated_rule = &updated.rule_by_blacklist_items[0].rule;
+        assert!(updated_rule.match_value("192.0.2.1", &updated.ip_groups).is_none());
+        assert!(updated_rule.match_value("203.0.113.1", &updated.ip_groups).is_some());
+        assert!(ParsedCidr::parse("::/0").unwrap().matches("2001:db8::1".parse().unwrap()));
+        assert!(!ParsedCidr::parse("::/0").unwrap().matches("192.0.2.1".parse().unwrap()));
+    }
+
     #[test]
     fn redis_failure_policy_exists_without_rate_rules() {
         let policies = parse_policies(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"failure_mode":"fail_closed"}"#).unwrap();

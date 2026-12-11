@@ -1,8 +1,10 @@
 use std::net::IpAddr;
 
 // ip2region xdb v3 stores the vector index at byte 256 and IPv4 bounds in reverse byte order.
-pub fn lookup(value: &str) -> Option<&'static str> {
-    let ip = value.parse::<IpAddr>().ok()?;
+#[cfg(test)]
+pub fn lookup(value: &str) -> Option<&'static str> { lookup_ip(value.parse().ok()?) }
+
+pub fn lookup_ip(ip: IpAddr) -> Option<&'static str> {
     let mut octets = [0; 16];
     let (db, width): (&[u8], usize) = match ip {
         IpAddr::V4(ip) => { octets[..4].copy_from_slice(&ip.octets()); (include_bytes!("../assets/ip2region_v4.xdb"), 4) },
