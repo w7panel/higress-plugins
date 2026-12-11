@@ -6,7 +6,7 @@
 
 系统配置维护 Redis、人机验证、故障模式、`error_status_codes`（默认 `[403,404]`）和 `ip_source`（默认 `from-header-x-forwarded-for`）。域名配置维护 `rule_name`、`protection_mode`、`rule_by_ip_items`、`rule_by_service_items` 与 `rule_by_blacklist_items`，并继承系统配置的客户端 IP 来源和错误页状态码。旧字段 `global_rule`、`rule_items`、`show_limit_quota_header` 已废弃，网关会拒绝旧配置。
 
-`rule_by_ip_items` 是按 IP 的基础防护规则。每条包含稳定 `id`、`enabled`、一个阈值、`penalty_seconds` 和 `action`。阈值前缀 `query_`、`intercept_`、`error_` 分别统计访问、拦截和错误页次数。客户端 IP 来源（`from-header-x-forwarded-for` 或 `from-remote-addr`）和错误页状态码由系统配置统一设置。
+`rule_by_ip_items` 是按 IP 的基础防护规则。每条包含稳定 `id`、`enabled`、一个阈值、`penalty_seconds` 和 `action`。阈值前缀 `query_`、`intercept_`、`error_` 分别统计访问、拦截和错误页次数。客户端 IP 来源（`from-header-x-forwarded-for` 或 `from-remote-addr`）和错误页状态码由系统配置统一设置。XFF 模式取第一项有效 IP；缺失或无效时回退到连接地址。限流、日志和验证 Cookie 使用同一个有效 IP。入口未清洗 XFF 时，客户端可伪造第一项。
 
 `rule_by_service_items` 最多 10 条主规则。每条包含稳定 `id`、匹配类型及名称、`enabled`、`action`、`penalty_seconds`，以及 1–100 条 `limit_keys` 子规则。相同类型和名称的新增规则在界面中合并为子规则。服务规则的子阈值使用 `query_` 系列。`rule_by_blacklist_items` 保存黑白名单，新规则 ID 使用 `blacklist-` 前缀，每条可单独设置 `enabled`。白名单优先于禁止访问，禁止访问优先于人机验证。旧 `list_items` 配置仍可读取，界面保存时改写为新字段。源 IP 规则以 `limit_by_per_ip: ""` 表示匹配类型，IP 来源统一取系统配置的 `ip_source`。
 

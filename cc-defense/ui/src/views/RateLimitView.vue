@@ -56,7 +56,7 @@
             <a-option value="header">请求 Header</a-option><a-option value="param">请求 URL 参数</a-option><a-option value="cookie">请求 Cookie</a-option><a-option value="ip">请求源 IP</a-option>
           </a-select></a-form-item>
           <a-form-item v-if="draft.matchType !== 'consumer'" label="匹配名称">
-            <a-input v-if="draft.matchType === 'ip'" :model-value="clientIpSource" disabled />
+            <a-input v-if="draft.matchType === 'ip'" model-value="" disabled />
             <a-input v-else v-model="draft.name" />
           </a-form-item>
         </template>
@@ -87,7 +87,7 @@
 </template>
 
 <script>
-import { clientIpSource, clone, countEnabled, getPluginProps, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { clone, countEnabled, getPluginProps, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
 import { buildMatch, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
@@ -155,13 +155,12 @@ export default {
     redisConfigured() { return this.isDomain ? pluginState.sharedRedisConfigured : Boolean(pluginState.config?.redis?.service_name) },
     serviceRows() { return this.serviceItems.flatMap(rule => [{ rowId: rule.id, id: rule.id, rule }, ...rule.limit_keys.map((child, index) => ({ rowId: `${rule.id}-${index}`, id: '-', rule, child }))]) },
     draftTitle() { return this.draft?.target === 'ip' ? '编辑基础防护' : this.draft?.target?.includes('child') ? '编辑子规则' : '服务防护规则' },
-    clientIpSource,
     ipGroups,
     availableKinds() { return this.draft?.target === 'ip' ? kindOptions : kindOptions.slice(0, 1) },
   },
   methods: {
     ipText(item) { return `某 IP ${periods.find(p => p.value === item.period)?.label}达到 ${item.value || 0}，${item.penalty_seconds || 0} 秒内${item.action === 'challenge' ? '人机验证' : '禁止访问'}` },
-    serviceText(rule) { return `${selectorOptions.find(item => item.value === rule.selector)?.label || rule.selector} [${rule.selector === 'limit_by_per_ip' ? this.clientIpSource : rule.name || 'Consumer'}]，触发后 ${rule.penalty_seconds} 秒内${rule.action === 'challenge' ? '人机验证' : '禁止访问'}` },
+    serviceText(rule) { return `${selectorOptions.find(item => item.value === rule.selector)?.label || rule.selector} [${rule.selector === 'limit_by_per_ip' ? 'REMOTE_ADDR' : rule.name || 'Consumer'}]，触发后 ${rule.penalty_seconds} 秒内${rule.action === 'challenge' ? '人机验证' : '禁止访问'}` },
     childText(child) { return `${child.all ? '全量匹配' : `值为 ${child.matchMode === 'group' ? this.ipGroups.find(group => group.id === child.matchValue)?.name || '已删除的 IP 组' : child.matchValue}`} 时，${periods.find(item => item.value === child.period)?.label}达到 ${child.value}` },
     openIp(item) { this.draft = withPeriod({ ...item, penalty_seconds: item.value ? item.penalty_seconds : 300, target: 'ip' }) },
     openService(rule) { this.draft = rule ? { ...rule, matchType: rule.selector.includes('consumer') ? 'consumer' : readMatch(rule.selector, rule.limit_keys[0]?.key || '').type, target: 'service' } : withPeriod({ target: 'new-service', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', period: 'query_per_second', value: 1, penalty_seconds: 300, action: 'block' }) },

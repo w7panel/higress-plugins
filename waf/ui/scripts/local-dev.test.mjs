@@ -20,6 +20,16 @@ test('rule sections default safely and explicit switches win in flat config', ()
   assert.equal(compile(global, domain).categories['REQUEST-933-APPLICATION-ATTACK-PHP'], false)
 })
 
+test('client IP source stays global across domain policies', () => {
+  const global = base()
+  assert.equal(compile(global).ipSource, 'from-remote-addr')
+  global.ipSource = 'from-header-x-forwarded-for'
+  const domain = { ...base(), ipSource: 'from-remote-addr' }
+  assert.equal(compile(global, domain).ipSource, 'from-header-x-forwarded-for')
+  global.ipSource = 'bad'
+  assert.throws(() => compile(global), /客户端 IP 来源无效/)
+})
+
 test('old all-on categories reset, then new category choices persist', async () => {
   const old = compile(base())
   delete old.ruleGroupVersion
@@ -51,17 +61,20 @@ function mock(initial) {
 test('flat global config saves without a nested policy and keeps independent domains', async () => {
   const env = mock({ metadata: { resourceVersion: '3' }, spec: { defaultConfigDisable: true, defaultConfig: {}, matchRules: [] } })
   const global = base()
+  global.ipSource = 'from-header-x-forwarded-for'
   global.protectionMode = 'observe'
   global.responseBodyAccess = true
   await saveWafConfig(env.props, global)
   assert.equal(env.plugin.spec.defaultConfigDisable, false)
   assert.equal(env.plugin.spec.defaultConfig.engineMode, 'DetectionOnly')
   assert.equal(env.plugin.spec.defaultConfig.responseBodyAccess, true)
+  assert.equal(env.plugin.spec.defaultConfig.ipSource, 'from-header-x-forwarded-for')
   assert.equal(env.plugin.spec.defaultConfig.policy, undefined)
   assert.equal(env.plugin.metadata.resourceVersion, '3')
   const loaded = await loadWafConfig(env.props)
   assert.equal(loaded.global.protectionMode, 'observe')
   assert.equal(loaded.global.responseBodyAccess, true)
+  assert.equal(loaded.global.ipSource, 'from-header-x-forwarded-for')
   global.enabled = false
   await saveWafConfig(env.props, global)
   assert.equal(env.plugin.spec.defaultConfigDisable, false)

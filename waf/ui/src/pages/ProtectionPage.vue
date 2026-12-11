@@ -1,5 +1,6 @@
 <template>
     <div>
+    <a-link v-if="model.scope === 'global'" href="#/system">系统配置</a-link>
     <section class="settings">
       <div class="setting-row">
         <strong>防护开关</strong>

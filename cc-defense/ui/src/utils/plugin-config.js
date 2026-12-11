@@ -11,7 +11,6 @@ export const pluginState = reactive({
   path: '',
   sharedRedisConfigured: false,
   sharedChallengeConfigured: false,
-  sharedIpSource: 'from-header-x-forwarded-for',
   sharedIpGroups: [],
   sharedEnabled: true,
   sharedProtectionMode: 'block',
@@ -70,14 +69,12 @@ export function loadPluginState() {
   pluginState.sharedChallengeConfigured = props.globalPluginConfig
     ? Boolean(props.globalPluginConfig.challenge?.protocol === 'cap' && props.globalPluginConfig.challenge.secret)
     : props.sharedChallengeConfigured ?? false
-  pluginState.sharedIpSource = props.globalPluginConfig?.ip_source || 'from-header-x-forwarded-for'
   pluginState.sharedIpGroups = props.globalPluginConfig?.ip_groups || []
   pluginState.sharedEnabled = props.globalPluginEnabled !== false && props.globalPluginConfig?.local_disabled !== true
   pluginState.sharedProtectionMode = props.globalPluginConfig?.protection_mode || 'block'
   pluginState.sharedConfig = normalizePluginConfig(props.globalPluginConfig)
 }
 
-export const clientIpSource = () => pluginState.configScope === 'rule' ? pluginState.sharedIpSource : pluginState.config.ip_source || 'from-header-x-forwarded-for'
 export const ipGroups = () => pluginState.configScope === 'rule' ? [...pluginState.sharedIpGroups, ...(pluginState.config.ip_groups || [])] : pluginState.config.ip_groups || []
 export const countEnabled = (...groups) => groups.reduce((total, items) => total + items.filter(item => item.enabled !== false).length, 0)
 

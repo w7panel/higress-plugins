@@ -40,6 +40,7 @@ function globalPolicy(plugin) {
     paranoiaLevel: config.paranoiaLevel || 1,
     requestBodyAccess: config.requestBodyAccess === true,
     responseBodyAccess: config.responseBodyAccess === true,
+    ipSource: config.ipSource || 'from-remote-addr',
     categories: { [SUPPLEMENTAL_CATEGORY]: false, ...defaultCategories, ...(config.ruleGroupVersion === 1 ? config.categories : {}) },
     ruleStates: { ...config.ruleStates },
     supplementalRules: (config.supplementalRules || []).map(rule => ({ id: rule.id, name: rule.name, rule: rule.rule })),
@@ -74,6 +75,8 @@ export function compile(global, domain) {
     if (![1, 2, 3, 4].includes(entry.paranoiaLevel)) throw new Error('防护强度无效')
     if (!['custom', 'observe', 'maintenance'].includes(entry.protectionMode)) throw new Error('防护模式无效')
   }
+  const ipSource = global.ipSource || 'from-remote-addr'
+  if (!['from-remote-addr', 'from-header-x-forwarded-for'].includes(ipSource)) throw new Error('客户端 IP 来源无效')
   for (const rule of supplemental) if (!String(rule.name || '').trim()) throw new Error('补充规则需要名称')
   const customRules = [...(global.customRules || []), ...(domain?.customRules || [])]
   for (const list of [supplemental, customRules]) {
@@ -87,6 +90,7 @@ export function compile(global, domain) {
   const ruleStates = { ...global.ruleStates, ...own?.ruleStates }
   return {
     useCRS: !!(own || global.enabled), ruleGroupVersion: 1, categories, ruleStates,
+    ipSource,
     ...(domain ? {} : { supplementalRules: supplemental.map(rule => ({ ...rule, enabled: categories[SUPPLEMENTAL_CATEGORY] === true && ruleStates[rule.id] !== false })) }),
     customRules: customRules.map(rule => ({ ...rule, enabled: rule.enabled !== false })),
     requestBodyAccess: own?.requestBodyAccess ?? global.requestBodyAccess,

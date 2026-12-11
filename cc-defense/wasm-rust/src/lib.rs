@@ -9,7 +9,7 @@ use config::{Action as RuleAction, Config, CounterKind, FailureMode, ListAction,
 use proxy_wasm::{hostcalls, traits::{Context, HttpContext, RootContext}, types::{Action, BufferType, ContextType, LogLevel}};
 use sha2::{Digest, Sha256};
 use serde_json::json;
-use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc, time::{Duration, UNIX_EPOCH}};
+use std::{cell::RefCell, collections::{HashMap, HashSet}, net::IpAddr, rc::Rc, time::{Duration, UNIX_EPOCH}};
 
 proxy_wasm::main! {{
     proxy_wasm::set_log_level(LogLevel::Info);
@@ -80,19 +80,29 @@ impl RootContext for Root {
         }
     }
     fn create_http_context(&self, context_id: u32) -> Option<Box<dyn HttpContext>> {
-        Some(Box::new(Stream { context_id, policies: self.policies.clone(), config: None, whitelisted: false, cap_redeem: false, cap_body: Vec::new(), cap_last_chunk: Vec::new() }))
+        Some(Box::new(Stream { context_id, policies: self.policies.clone(), config: None, client_ip: String::new(), whitelisted: false, cap_redeem: false, cap_body: Vec::new(), cap_last_chunk: Vec::new() }))
     }
 }
 
-struct Stream { context_id: u32, policies: Option<Rc<Policies>>, config: Option<Rc<Config>>, whitelisted: bool, cap_redeem: bool, cap_body: Vec<u8>, cap_last_chunk: Vec<u8> }
+struct Stream { context_id: u32, policies: Option<Rc<Policies>>, config: Option<Rc<Config>>, client_ip: String, whitelisted: bool, cap_redeem: bool, cap_body: Vec<u8>, cap_last_chunk: Vec<u8> }
 impl Context for Stream {}
+
+fn client_ip(source: &str, remote: &str, xff: Option<&str>) -> String {
+    if source == "from-header-x-forwarded-for" {
+        if let Some(ip) = xff.and_then(|value| value.split(',').next())
+            .and_then(|value| value.trim().parse::<IpAddr>().ok()) {
+            return ip.to_string();
+        }
+    }
+    remote.to_owned()
+}
 
 #[derive(Clone)]
 struct Match { key: String, rule_id: String, detail: String, count: u64, window: u64, penalty: u64, action: RuleAction, probe: bool, stop: bool }
 
 impl Stream {
     fn cap_challenge(&self, cfg: &Rc<Config>) -> Action {
-        let ip = self.source_ip(); let agent = self.user_agent();
+        let ip = self.client_ip.clone(); let agent = self.user_agent();
         let now_ms = self.now().unwrap_or(0).saturating_mul(1000);
         let (id, response, state) = match cap_protocol::mint(&cfg.challenge.secret, &ip, &agent, now_ms) {
             Ok(value) => value,
@@ -121,7 +131,7 @@ impl Stream {
                 send_json(400, &json!({"success":false,"error":"invalid_request"})); return Action::Pause;
             }
         };
-        let ip = self.source_ip(); let agent = self.user_agent();
+        let ip = self.client_ip.clone(); let agent = self.user_agent();
         let now_ms = self.now().unwrap_or(0).saturating_mul(1000);
         let token = body["token"].as_str().unwrap_or_default();
         let Some(id) = cap_protocol::challenge_id(&cfg.challenge.secret, token, &ip, &agent, now_ms) else {
@@ -145,7 +155,7 @@ impl Stream {
     fn verify_request(&self, cfg: &Rc<Config>) -> Action {
         let token = self.get_http_request_header("x-w7-cc-token").ok().flatten().unwrap_or_default();
         let path = self.get_http_request_header("x-w7-cc-path").ok().flatten().unwrap_or_default();
-        let ip = self.source_ip(); let agent = self.user_agent(); let now = self.now().unwrap_or(0);
+        let ip = self.client_ip.clone(); let agent = self.user_agent(); let now = self.now().unwrap_or(0);
         let scheme = self.get_http_request_header("x-forwarded-proto").ok().flatten()
             .or_else(|| self.get_http_request_header(":scheme").ok().flatten());
         let secure = scheme.as_deref() == Some("https");
@@ -177,16 +187,10 @@ impl Stream {
         if let Some(rest) = address.strip_prefix('[') { return rest.split(']').next().unwrap_or_default().to_owned(); }
         if address.contains('.') { address.split(':').next().unwrap_or_default().to_owned() } else { address }
     }
-    fn rule_ip(&self, source: &str) -> String {
-        if source == "from-remote-addr" { return self.source_ip(); }
-        self.get_http_request_header("x-forwarded-for").ok().flatten()
-            .and_then(|value| value.split(',').next().map(str::trim).and_then(|ip| ip.parse::<std::net::IpAddr>().ok()).map(|ip| ip.to_string()))
-            .unwrap_or_else(|| self.source_ip())
+    fn selected_ip(&self, source: &str) -> String {
+        client_ip(source, &self.source_ip(), self.get_http_request_header("x-forwarded-for").ok().flatten().as_deref())
     }
-    fn log_ip(&self, cfg: &Config) -> String {
-        self.rule_ip(&cfg.ip_source)
-    }
-    fn value_for(&self, cfg: &Config, kind: &str, name: &str) -> Option<String> {
+    fn value_for(&self, kind: &str, name: &str) -> Option<String> {
         match kind {
             "header" | "per_header" | "consumer" | "per_consumer" => self.get_http_request_header(name).ok().flatten(),
             "param" | "per_param" => {
@@ -197,7 +201,7 @@ impl Stream {
             "cookie" | "per_cookie" => self.get_http_request_header("cookie").ok().flatten()?.split(';')
                 .filter_map(|item| item.trim().split_once('='))
                 .find(|(key, _)| *key == name).map(|(_, value)| value.to_owned()),
-            "per_ip" => Some(self.rule_ip(&cfg.ip_source)),
+            "per_ip" => Some(self.client_ip.clone()),
             _ => None,
         }
     }
@@ -206,8 +210,8 @@ impl Stream {
         for rule in &cfg.rule_by_service_items {
             if !rule.enabled { continue; }
             let Some((kind, name)) = rule.selector() else { continue };
-            let name = if kind == "per_ip" { cfg.ip_source.as_str() } else { name };
-            let Some(value) = self.value_for(cfg, kind, name) else { continue };
+            let name = if kind == "per_ip" { "REMOTE_ADDR" } else { name };
+            let Some(value) = self.value_for(kind, name) else { continue };
             let Some(item) = rule.match_value(&value, &cfg.ip_groups) else { continue };
             let Some((count, window)) = item.threshold.quota() else { continue };
             found.push(Match { key: format!("service:{}:{kind}:{name}:{window}:{}", rule.id, hex::encode(Sha256::digest(value.as_bytes()))),
@@ -219,9 +223,9 @@ impl Stream {
         cfg.rule_by_ip_items.iter().filter_map(|item| {
             if !item.enabled { return None; }
             let (count, window) = item.threshold.quota()?;
-            let ip = self.rule_ip(&cfg.ip_source);
+            let ip = &self.client_ip;
             Some(Match { key: ip_rule_key(item, &ip), rule_id: item.id.clone(),
-                detail: format!("IP {} · {:?}", cfg.ip_source, item.threshold.counter_kind()), count, window,
+                detail: format!("IP REMOTE_ADDR · {:?}", item.threshold.counter_kind()), count, window,
                 penalty: item.threshold.penalty_seconds.unwrap_or(0), action: item.threshold.action.clone(),
                 probe: item.threshold.counter_kind() != CounterKind::Query, stop: true })
         }).collect()
@@ -257,6 +261,7 @@ impl HttpContext for Stream {
             .and_then(|bytes| String::from_utf8(bytes).ok());
         self.config = self.policies.as_ref().and_then(|policies| select_config(policies, route.as_deref()));
         let Some(cfg) = self.config.as_ref() else { return Action::Continue };
+        self.client_ip = self.selected_ip(&cfg.ip_source);
         if cfg.failure_mode == FailureMode::FailClosed && !redis_healthy() {
             hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok();
             return Action::Pause;
@@ -295,7 +300,7 @@ impl HttpContext for Stream {
             }
             return self.verify_request(cfg);
         }
-        match list_action(cfg, |kind, name| self.value_for(cfg, kind, name)) {
+        match list_action(cfg, |kind, name| self.value_for(kind, name)) {
             Some((ListAction::Allow, _)) => { self.whitelisted = true; return Action::Continue; },
             Some((action @ (ListAction::Block | ListAction::Challenge), rule_id)) => {
                 let challenged = action == ListAction::Challenge;
@@ -304,12 +309,12 @@ impl HttpContext for Stream {
                         "log_type":"cc_event","route_namespace":self.get_property(vec!["route_name"]).ok().flatten().and_then(|v| String::from_utf8(v).ok()).unwrap_or_default().split('/').next().unwrap_or_default(),
                         "authority":self.get_http_request_header(":authority").ok().flatten().unwrap_or_default(),
                         "path":path.split('?').next().unwrap_or_default(),"method":self.get_http_request_header(":method").ok().flatten().unwrap_or_default(),
-                        "source_ip":self.log_ip(cfg),"rule_id":rule_id,"rule_detail":"黑白名单","status_code":0,
+                        "source_ip":self.client_ip,"rule_id":rule_id,"rule_detail":"黑白名单","status_code":0,
                         "action":"observe","trigger_count":1,"pass_count":0
                     }))).ok();
                     return Action::Continue;
                 }
-                let ip = self.source_ip(); let agent = self.user_agent(); let now = self.now().unwrap_or(0);
+                let ip = self.client_ip.clone(); let agent = self.user_agent(); let now = self.now().unwrap_or(0);
                 if challenged && challenge::cookie_valid(&self.get_http_request_header("cookie").ok().flatten().unwrap_or_default(),
                     &cfg.challenge.secret, &ip, &agent, now, cfg.challenge.ttl_seconds) {
                     self.whitelisted = true;
@@ -320,8 +325,8 @@ impl HttpContext for Stream {
                         hostcalls::send_http_response(503, vec![], Some(b"Challenge configuration required")).ok(); return Action::Pause;
                     }
                     challenge::page(&cfg.challenge.level, &path)
-                } else { blocked_page(&self.log_ip(cfg), hostcalls::get_current_time().unwrap_or_else(|_| std::time::SystemTime::now())) };
-                count_ip_event(cfg, &self.rule_ip(&cfg.ip_source), Some(403), true);
+                } else { blocked_page(&self.client_ip, hostcalls::get_current_time().unwrap_or_else(|_| std::time::SystemTime::now())) };
+                count_ip_event(cfg, &self.client_ip, Some(403), true);
                 LOCAL_RESPONSE.with(|responses| { responses.borrow_mut().insert(self.context_id); });
                 let event = json!({
                     "log_type": "cc_event",
@@ -329,7 +334,7 @@ impl HttpContext for Stream {
                     "authority": self.get_http_request_header(":authority").ok().flatten().unwrap_or_default(),
                     "path": path.split('?').next().unwrap_or_default().chars().take(1024).collect::<String>(),
                     "method": self.get_http_request_header(":method").ok().flatten().unwrap_or_default(),
-                    "source_ip": self.log_ip(cfg),
+                    "source_ip": self.client_ip,
                     "rule_id": rule_id,
                     "rule_detail": "黑白名单",
                     "status_code": 403,
@@ -346,7 +351,7 @@ impl HttpContext for Stream {
         }
         let matches = self.matched(cfg);
         if matches.is_empty() { return Action::Continue; }
-        let ip = self.source_ip(); let log_ip = self.log_ip(cfg); let counter_ip = self.rule_ip(&cfg.ip_source); let agent = self.user_agent();
+        let ip = self.client_ip.clone(); let log_ip = ip.clone(); let counter_ip = ip.clone(); let agent = self.user_agent();
         let authority = self.get_http_request_header(":authority").ok().flatten().unwrap_or_default();
         let method = self.get_http_request_header(":method").ok().flatten().unwrap_or_default();
         let route_namespace = self.get_property(vec!["route_name"]).ok().flatten()
@@ -408,7 +413,7 @@ impl HttpContext for Stream {
             if let Some(cfg) = &self.config {
                 let status = self.get_http_response_header(":status").ok().flatten().and_then(|v| v.parse::<u32>().ok());
                 if let Some(status) = status {
-                    count_ip_event(cfg, &self.rule_ip(&cfg.ip_source), Some(status), false);
+                    count_ip_event(cfg, &self.client_ip, Some(status), false);
                 }
             }
         }
@@ -766,6 +771,22 @@ fn blocked_page(ip: &str, now: std::time::SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_client_ip_is_shared_by_quota_and_cookie() {
+        let remote = "203.0.113.9";
+        let xff = Some(" 192.0.2.7, 198.51.100.8");
+        let selected = client_ip("from-header-x-forwarded-for", remote, xff);
+        assert_eq!(selected, "192.0.2.7");
+        assert_eq!(client_ip("from-remote-addr", remote, xff), remote);
+        assert_eq!(client_ip("from-header-x-forwarded-for", remote, Some("invalid, 192.0.2.7")), remote);
+        assert_eq!(client_ip("from-header-x-forwarded-for", remote, Some(" 2001:db8::7, 192.0.2.7")), "2001:db8::7");
+        let token = challenge::issue_cookie("secret", &selected, "agent", 100, 60);
+        assert!(challenge::cookie_valid(&format!("{}={token}", challenge::COOKIE_NAME), "secret", &selected, "agent", 120, 60));
+        assert!(!challenge::cookie_valid(&format!("{}={token}", challenge::COOKIE_NAME), "secret", remote, "agent", 120, 60));
+    }
+
     #[test]
     fn blocked_page_replaces_only_client_details() {
         let page = blocked_page("192.0.2.4", std::time::UNIX_EPOCH + std::time::Duration::from_secs(1796880106));
@@ -776,7 +797,6 @@ mod tests {
         assert!(!blocked_page("<script>", std::time::UNIX_EPOCH).contains("<script>"));
     }
 
-    use super::*;
     #[test]
     fn local_disabled_route_does_not_fall_back_to_global() {
         let parsed = config::parse_policies(br#"{"rule_name":"global","redis":{"service_name":"redis"},"rule_by_ip_items":[{"id":"10001","query_per_second":1}],"_rules_":[{"_match_route_":["default/local-off"],"rule_name":"local","local_disabled":true,"rule_by_ip_items":[]}]}"#).unwrap();

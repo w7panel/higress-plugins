@@ -14,13 +14,14 @@ import ProtectionPage from './pages/ProtectionPage.vue'
 import SupplementalPage from './pages/SupplementalPage.vue'
 import ExceptionsPage from './pages/ExceptionsPage.vue'
 import LogsPage from './pages/LogsPage.vue'
+import SystemPage from './pages/SystemPage.vue'
 
 const props = () => window.$wujie?.props || {}
 const copy = value => structuredClone(value)
-const empty = () => ({ enabled: false, protectionMode: 'custom', paranoiaLevel: 1, requestBodyAccess: false, responseBodyAccess: false, categories: {}, ruleStates: {}, supplementalRules: [], customRules: [] })
+const empty = () => ({ enabled: false, protectionMode: 'custom', paranoiaLevel: 1, requestBodyAccess: false, responseBodyAccess: false, ipSource: 'from-remote-addr', categories: {}, ruleStates: {}, supplementalRules: [], customRules: [] })
 
 export default {
-  components: { ProtectionPage, SupplementalPage, ExceptionsPage, LogsPage },
+  components: { ProtectionPage, SupplementalPage, ExceptionsPage, LogsPage, SystemPage },
   data() {
     return {
       scope: 'global', domain: '', page: 'protection', global: empty(), own: empty(), confirmFollowVisible: false, systemRules: [], baseCategories: [], sections: ['通用规则', '业务规则', '补充规则'],
@@ -37,7 +38,7 @@ export default {
   },
   computed: {
     pageModel() { return this },
-    currentPageComponent() { return { protection: 'ProtectionPage', supplemental: 'SupplementalPage', exceptions: 'ExceptionsPage', logs: 'LogsPage' }[this.page] },
+    currentPageComponent() { return { protection: 'ProtectionPage', supplemental: 'SupplementalPage', exceptions: 'ExceptionsPage', logs: 'LogsPage', system: 'SystemPage' }[this.page] },
     active() { return this.scope === 'rule' ? this.own : this.global },
     followingGlobal() { return this.scope === 'rule' && this.own.followingGlobal },
     effective() { return this.followingGlobal ? this.global : this.active },

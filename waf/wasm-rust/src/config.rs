@@ -270,6 +270,7 @@ fn compile(bytes: &[u8]) -> Result<Waf, String> {
 pub struct Policies {
     pub default: Option<Rc<Waf>>,
     pub routes: BTreeMap<String, Rc<Waf>>,
+    pub ip_source: String,
 }
 
 pub fn compile_policies(bytes: &[u8]) -> Result<Policies, String> {
@@ -277,10 +278,19 @@ pub fn compile_policies(bytes: &[u8]) -> Result<Policies, String> {
     let object = config
         .as_object_mut()
         .ok_or("configuration must be an object")?;
+    let ip_source = match object.get("ipSource") {
+        None => "from-remote-addr",
+        Some(value) => value.as_str().ok_or("invalid IP source")?,
+    };
+    if !["from-remote-addr", "from-header-x-forwarded-for"].contains(&ip_source) {
+        return Err("invalid IP source".into());
+    }
+    let ip_source = ip_source.to_owned();
     let Some(rules) = object.remove("_rules_") else {
         return Ok(Policies {
             default: Some(Rc::new(compile_value(&config)?)),
             routes: BTreeMap::new(),
+            ip_source,
         });
     };
     let supplemental = object.get("supplementalRules").cloned();
@@ -324,12 +334,19 @@ pub fn compile_policies(bytes: &[u8]) -> Result<Policies, String> {
             }
         }
     }
-    Ok(Policies { default, routes })
+    Ok(Policies { default, routes, ip_source })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ip_source_is_global_and_validated() {
+        let policies = compile_policies(br#"{"ipSource":"from-header-x-forwarded-for","_rules_":[{"_match_route_":["site"],"customRules":[]}]}"#).unwrap();
+        assert_eq!(policies.ip_source, "from-header-x-forwarded-for");
+        assert!(compile_policies(br#"{"ipSource":"invalid"}"#).is_err());
+    }
 
     #[test]
     fn policy_controls() {

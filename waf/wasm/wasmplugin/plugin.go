@@ -33,7 +33,8 @@ func PluginStart() {
 }
 
 type WafConfig struct {
-	waf coraza.WAF
+	waf      coraza.WAF
+	ipSource string
 	// tx  ctypes.Transaction
 }
 
@@ -45,6 +46,13 @@ type compiledWAF struct {
 func parseConfig(ctx wrapper.PluginContext, json gjson.Result, config *WafConfig) error {
 	// Reclaim previous rules and parser temporaries before another config is parsed.
 	runtime.GC()
+	config.ipSource = json.Get("ipSource").String()
+	if config.ipSource == "" {
+		config.ipSource = "from-remote-addr"
+	}
+	if config.ipSource != "from-remote-addr" && config.ipSource != "from-header-x-forwarded-for" {
+		return errors.New("invalid IP source")
+	}
 	directives, err := buildDirectives(json)
 	if err != nil {
 		return err
@@ -301,6 +309,9 @@ func onHttpRequestHeaders(ctx wrapper.HttpContext, config WafConfig, log log.Log
 	}
 	// OnHttpRequestHeaders does not terminate if IP/Port retrieve goes wrong
 	srcIP, srcPort := retrieveAddressInfo(log, "source")
+	if xff, err := proxywasm.GetHttpRequestHeader("x-forwarded-for"); err == nil {
+		srcIP = clientIP(config.ipSource, srcIP, xff)
+	}
 	dstIP, dstPort := retrieveAddressInfo(log, "destination")
 
 	tx.ProcessConnection(srcIP, srcPort, dstIP, dstPort)

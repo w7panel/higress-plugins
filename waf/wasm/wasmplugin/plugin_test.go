@@ -45,6 +45,21 @@ func TestBuildDirectives(t *testing.T) {
 	}
 }
 
+func TestClientIP(t *testing.T) {
+	if got := clientIP("from-header-x-forwarded-for", "203.0.113.9", " 192.0.2.7, 198.51.100.8"); got != "192.0.2.7" {
+		t.Fatal(got)
+	}
+	if got := clientIP("from-remote-addr", "203.0.113.9", "192.0.2.7"); got != "203.0.113.9" {
+		t.Fatal(got)
+	}
+	if got := clientIP("from-header-x-forwarded-for", "203.0.113.9", "bad, 192.0.2.7"); got != "203.0.113.9" {
+		t.Fatal(got)
+	}
+	if got := clientIP("from-header-x-forwarded-for", "203.0.113.9", "2001:db8::7, 192.0.2.7"); got != "2001:db8::7" {
+		t.Fatal(got)
+	}
+}
+
 func TestExceptionPrecedesCRSAndResponseBodySwitch(t *testing.T) {
 	directives, err := buildDirectives(gjson.Parse(`{"useCRS":true,"responseBodyAccess":false,"customRules":[{"rule":"SecRule REQUEST_FILENAME \"@streq /safe\" \"id:1000001,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=942100\"","enabled":true}]}`))
 	if err != nil {

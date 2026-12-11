@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"strconv"
+	"strings"
 
 	ctypes "github.com/corazawaf/coraza/v3/types"
 	"github.com/higress-group/proxy-wasm-go-sdk/proxywasm"
@@ -19,6 +20,15 @@ import (
 const (
 	noGRPCStream int32 = -1
 )
+
+func clientIP(source, remote, xff string) string {
+	if source == "from-header-x-forwarded-for" {
+		if ip := net.ParseIP(strings.TrimSpace(strings.Split(xff, ",")[0])); ip != nil {
+			return ip.String()
+		}
+	}
+	return remote
+}
 
 // retrieveAddressInfo retrieves address properties from the proxy
 // Expected targets are "source" or "destination"

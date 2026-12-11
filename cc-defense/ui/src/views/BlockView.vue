@@ -2,7 +2,7 @@
   <section class="page">
     <div class="row heading"><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增规则</a-button></div>
     <a-table :columns="columns" :data="items" row-key="id" :pagination="false">
-      <template #condition="{ record }">{{ typeNames[record.type] }} {{ record.type === 'limit_by_per_ip' ? clientIpSource : record.type.includes('consumer') ? 'x-mse-consumer' : record.name }} = {{ matchText(record) }}</template>
+      <template #condition="{ record }">{{ typeNames[record.type] }} {{ record.type === 'limit_by_per_ip' ? 'REMOTE_ADDR' : record.type.includes('consumer') ? 'x-mse-consumer' : record.name }} = {{ matchText(record) }}</template>
       <template #action="{ record }">{{ actionNames[record.action] }}</template>
       <template #operation="{ record }">
         <a-link @click="edit(record)">编辑</a-link>
@@ -24,7 +24,7 @@
           </a-select>
         </a-form-item>
         <a-form-item v-if="draft.matchType !== 'consumer'" label="匹配名称">
-          <a-input v-if="draft.matchType === 'ip'" :model-value="clientIpSource" disabled />
+          <a-input v-if="draft.matchType === 'ip'" model-value="" disabled />
           <a-input v-else v-model="draft.name" placeholder="Header、参数或 Cookie 名称" />
         </a-form-item>
         <a-form-item label="匹配值">
@@ -47,7 +47,7 @@
 </template>
 
 <script>
-import { clientIpSource, clone, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { clone, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
 import { buildMatch, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
@@ -80,7 +80,7 @@ export default {
       }),
     }
   },
-  computed: { clientIpSource, ipGroups },
+  computed: { ipGroups },
   methods: {
     matchText(item) { return item.all ? '全量匹配' : item.matchMode === 'group' ? `IP 组：${this.ipGroups.find(group => group.id === item.matchValue)?.name || '已删除'}` : `${item.matchMode === 'prefix' ? '前缀：' : item.matchMode === 'regex' ? '正则：' : ''}${item.matchValue}` },
     add() { this.draft = { ...fresh(nextId(this.items)), editing: false } },

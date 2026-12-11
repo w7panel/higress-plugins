@@ -1,6 +1,6 @@
 mod config;
 
-use std::{net::SocketAddr, rc::Rc};
+use std::{net::{IpAddr, SocketAddr}, rc::Rc};
 
 use coraza::{
     transaction::{Interruption, Transaction},
@@ -89,6 +89,16 @@ struct Stream {
     request_raw: String,
     response_raw: String,
     status: u16,
+}
+
+fn client_ip(source: &str, remote: IpAddr, xff: Option<&str>) -> String {
+    if source == "from-header-x-forwarded-for" {
+        if let Some(ip) = xff.and_then(|value| value.split(',').next())
+            .and_then(|value| value.trim().parse::<IpAddr>().ok()) {
+            return ip.to_string();
+        }
+    }
+    remote.to_string()
 }
 
 fn blocked_page(ip: &str, now: std::time::SystemTime) -> String {
@@ -346,7 +356,8 @@ impl HttpContext for Stream {
         if let Ok(Some(address)) = hostcalls::get_property(vec!["source", "address"]) {
             if let Ok(address) = String::from_utf8(address) {
                 if let Ok(socket) = address.parse::<SocketAddr>() {
-                    self.source_ip = socket.ip().to_string();
+                    let xff = self.get_http_request_header("x-forwarded-for").ok().flatten();
+                    self.source_ip = client_ip(&policies.ip_source, socket.ip(), xff.as_deref());
                     tx.set_remote_addr(&self.source_ip);
                 }
             }
@@ -505,7 +516,22 @@ impl HttpContext for Stream {
 
 #[cfg(test)]
 mod event_tests {
-    use super::{is_websocket_request, packet_summary, websocket_tunnel_established};
+    use super::{client_ip, is_websocket_request, packet_summary, websocket_tunnel_established};
+
+    #[test]
+    fn xff_first_ip_becomes_coraza_remote_addr() {
+        let remote = "203.0.113.9".parse().unwrap();
+        let selected = client_ip("from-header-x-forwarded-for", remote, Some(" 192.0.2.7, 198.51.100.8"));
+        assert_eq!(selected, "192.0.2.7");
+        assert_eq!(client_ip("from-remote-addr", remote, Some("192.0.2.7")), "203.0.113.9");
+        assert_eq!(client_ip("from-header-x-forwarded-for", remote, Some("bad, 192.0.2.7")), "203.0.113.9");
+        assert_eq!(client_ip("from-header-x-forwarded-for", remote, Some("2001:db8::7, 192.0.2.7")), "2001:db8::7");
+        let waf = super::config::compile_policies(br#"{"ipSource":"from-header-x-forwarded-for","customRules":[{"enabled":true,"rule":"SecRule REMOTE_ADDR \"@ipMatch 192.0.2.7\" \"id:1000000,phase:1,deny,status:403\""}]}"#).unwrap();
+        let mut tx = waf.default.unwrap().new_transaction();
+        tx.set_remote_addr(&selected);
+        tx.process_uri(b"/", "GET", "HTTP/1.1");
+        assert_eq!(tx.process_request_headers().map(|item| item.status), Some(403));
+    }
 
     #[test]
     fn websocket_upgrade_is_detected_for_http1_and_extended_connect() {
