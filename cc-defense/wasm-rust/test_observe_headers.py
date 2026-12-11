@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GATEWAY = "higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/gateway:2.2.3"
 ROOT = Path(__file__).resolve().parents[2]
-WASM = Path(__file__).resolve().parent / "target/wasm32-wasip1/debug/cc_defense.wasm"
+WASM = Path(os.environ.get("OBSERVE_WASM", Path(__file__).resolve().parent / "target/wasm32-wasip1/debug/cc_defense.wasm"))
 TEMPLATE = ROOT / "waf/skills/waf-envoy-test/assets/envoy.yaml"
 
 
@@ -41,12 +41,14 @@ class Backend(BaseHTTPRequestHandler):
         pass
 
 
-def request(port, ip="192.0.2.1", path="/", allow=False):
+def request(port, ip="192.0.2.1", path="/", allow=False, block=False):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         headers = {"X-Forwarded-For": ip}
         if allow:
             headers["X-Allow"] = "yes"
+        if block:
+            headers["X-Block"] = "yes"
         conn.request("GET", path, headers=headers)
         response = conn.getresponse()
         body = response.read()
@@ -83,7 +85,10 @@ def main():
             "redis": {"service_name": "redis", "service_port": redis_port, "password": password, "timeout": 500},
             "ip_source": "from-header-x-forwarded-for",
             "rule_by_ip_items": [{"id": "10001", "query_per_minute": 2, "penalty_seconds": 0}],
-            "rule_by_blacklist_items": [{"id": "10002", "limit_by_header": "x-allow", "limit_keys": [{"key": "yes"}], "action": "allow"}],
+            "rule_by_blacklist_items": [
+                {"id": "10002", "limit_by_header": "x-allow", "limit_keys": [{"key": "yes"}], "action": "allow"},
+                {"id": "10003", "limit_by_header": "x-block", "limit_keys": [{"key": "yes"}], "action": "block"},
+            ],
         }
         template = TEMPLATE.read_text().replace(
             'direct_response: {status: 200, body: {inline_string: "upstream-ok"}}',
@@ -137,6 +142,8 @@ def main():
                 ("other IP", request(port, ip="192.0.2.2"), 200, "2", "1"),
                 ("upstream 404", request(port, ip="192.0.2.3", path="/missing"), 404, "2", "1"),
                 ("allowlist bypass", request(port, allow=True), 200, None, None),
+                ("blacklist and quota", request(port, ip="192.0.2.5", block=True), 200, "2", "1"),
+                ("blacklist over quota", request(port, ip="192.0.2.5", block=True), 200, "2", "0"),
             ]
             for label, (status, headers), expected_status, limit, remaining in checks:
                 result = (status, headers.get("x-ratelimit-limit"), headers.get("x-ratelimit-remaining"))
@@ -149,7 +156,7 @@ def main():
             print("16 concurrent new IPs", "all 200 with 2/1", flush=True)
             redis.terminate()
             redis.wait(timeout=5)
-            status, headers = request(port, ip="192.0.2.4")
+            status, headers = request(port, ip="192.0.2.4", block=True)
             result = (status, headers.get("x-ratelimit-limit"), headers.get("x-ratelimit-remaining"))
             print("Redis unavailable (fail-open)", result, flush=True)
             assert result == (200, None, None), result

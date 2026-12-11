@@ -428,8 +428,7 @@ impl HttpContext for Stream {
                         "source_ip":self.client_ip,"rule_id":rule_id,"rule_detail":"黑白名单","status_code":0,
                         "action":"observe","trigger_count":1,"pass_count":0
                     }))).ok();
-                    return Action::Continue;
-                }
+                } else {
                 let ip = self.client_ip.clone(); let agent = self.user_agent(); let now = self.now().unwrap_or(0);
                 if challenged && challenge::cookie_valid(&self.get_http_request_header("cookie").ok().flatten().unwrap_or_default(),
                     &cfg.challenge.secret, &ip, &agent, now, cfg.challenge.ttl_seconds) {
@@ -462,6 +461,7 @@ impl HttpContext for Stream {
                 hostcalls::log(LogLevel::Warn, &format!("CC_EVENT_JSON:{event}")).ok();
                 hostcalls::send_http_response(403, vec![("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store")], Some(body.as_bytes())).ok();
                 return Action::Pause;
+                }
             },
             None => {},
         }
