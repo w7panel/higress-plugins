@@ -6,6 +6,7 @@ import ObfuscatorView from '@/views/ObfuscatorView.vue'
 import ChallengeView from '@/views/ChallengeView.vue'
 import LogsView from '@/views/LogsView.vue'
 import IpGroupsView from '@/views/IpGroupsView.vue'
+import SpiderView from '@/views/SpiderView.vue'
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -37,6 +38,12 @@ const router = createRouter({
       name: 'ip-groups',
       component: IpGroupsView,
       meta: { title: 'IP 组管理' },
+    },
+    {
+      path: '/spiders',
+      name: 'spiders',
+      component: SpiderView,
+      meta: { title: '爬虫治理' },
     },
     {
       path: '/challenge',

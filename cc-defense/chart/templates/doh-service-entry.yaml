@@ -1,0 +1,27 @@
+{{- if .Values.doh.enabled }}
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: w7panel-pluginccdefense-doh
+  namespace: {{ .Values.namespace }}
+spec:
+  hosts:
+    - {{ .Values.doh.host | quote }}
+  ports:
+    - number: 443
+      name: tls-doh
+      protocol: TLS
+  resolution: DNS
+  location: MESH_EXTERNAL
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: w7panel-pluginccdefense-doh
+  namespace: {{ .Values.namespace }}
+spec:
+  host: {{ .Values.doh.host | quote }}
+  trafficPolicy:
+    tls:
+      mode: SIMPLE
+{{- end }}

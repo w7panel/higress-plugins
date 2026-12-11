@@ -4,6 +4,7 @@ mod challenge;
 mod cap_hashwx;
 mod cap_instrumentation;
 mod cap_protocol;
+mod spider_dns;
 
 use config::{Action as RuleAction, Config, CounterKind, FailureMode, ListAction, ObfuscatorRule, ProtectionMode};
 use proxy_wasm::{hostcalls, traits::{Context, HttpContext, RootContext}, types::{Action, BufferType, ContextType, LogLevel}};
@@ -13,7 +14,7 @@ use std::{cell::RefCell, collections::{HashMap, HashSet}, net::IpAddr, rc::Rc, t
 
 proxy_wasm::main! {{
     proxy_wasm::set_log_level(LogLevel::Info);
-    proxy_wasm::set_root_context(|_| -> Box<dyn RootContext> { Box::new(Root { policies: None, redis_cluster: None, redis_timeout: 1000 }) });
+    proxy_wasm::set_root_context(|_| -> Box<dyn RootContext> { Box::new(Root { policies: None, redis_cluster: None, redis_timeout: 1000, dns_calls: HashMap::new() }) });
 }}
 
 struct Policies { default: Option<Rc<Config>>, routes: HashMap<String, Rc<Config>> }
@@ -21,14 +22,39 @@ fn select_config(policies: &Policies, route: Option<&str>) -> Option<Rc<Config>>
     route.and_then(|name| policies.routes.get(name)).or(policies.default.as_ref())
         .filter(|cfg| !cfg.local_disabled).cloned()
 }
-struct Root { policies: Option<Rc<Policies>>, redis_cluster: Option<String>, redis_timeout: u32 }
-impl Context for Root {}
+struct Root { policies: Option<Rc<Policies>>, redis_cluster: Option<String>, redis_timeout: u32, dns_calls: HashMap<u32, DnsPending> }
+impl Context for Root {
+    fn on_http_call_response(&mut self, token_id: u32, _: usize, size: usize, _: usize) {
+        let Some(mut pending) = self.dns_calls.remove(&token_id) else { return };
+        if size > 65_536 || self.get_http_call_response_header(":status").ok().flatten().as_deref() != Some("200") { retry_forward(pending); return; }
+        let Some(reply) = self.get_http_call_response_body(0, size).ok().flatten().and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok()) else { retry_forward(pending); return };
+        match pending.stage {
+            DnsStage::Ptr => {
+                let mut hosts = spider_dns::ptr_hosts(&reply, &pending.suffixes);
+                let Some(host) = hosts.pop() else { return };
+                if pending.verification == config::Verification::Fcrdns {
+                    pending.name = host;
+                    pending.remaining_hosts = hosts;
+                    pending.stage = DnsStage::Forward;
+                    queue_dns(pending);
+                    return;
+                }
+            },
+            DnsStage::Forward => if !spider_dns::forward_matches(&reply, pending.ip) { retry_forward(pending); return },
+        }
+        if let Err(code) = redis_call(&cluster_name(&pending.config), &resp_command(&["SADD".into(), spider_group_key(&pending.group_id), pending.ip.to_string()])) {
+            hostcalls::log(LogLevel::Warn, &format!("cc spider trusted IP store failed: {code}")).ok();
+        }
+    }
+}
 impl RootContext for Root {
     fn get_type(&self) -> Option<ContextType> { Some(ContextType::HttpContext) }
     fn on_configure(&mut self, size: usize) -> bool {
         let Some(bytes) = hostcalls::get_buffer(BufferType::PluginConfiguration, 0, size).ok().flatten() else { return false };
         match config::parse_policies(&bytes) {
             Ok(parsed) => {
+                self.dns_calls.clear();
+                DNS_QUEUE.with(|queue| queue.borrow_mut().clear());
                 let policies = Policies {
                     default: parsed.default.map(Rc::new),
                     routes: parsed.routes.into_iter().map(|(name, cfg)| (name, Rc::new(cfg))).collect(),
@@ -57,6 +83,7 @@ impl RootContext for Root {
         }
     }
     fn on_tick(&mut self) {
+        self.dispatch_dns_queue();
         let Some(cluster) = self.redis_cluster.as_ref() else { return };
         let now = hostcalls::get_current_time().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|time| time.as_millis() as u64);
         let should_probe = REDIS_HEALTH.with(|health| {
@@ -85,7 +112,46 @@ impl RootContext for Root {
 }
 
 struct Stream { context_id: u32, policies: Option<Rc<Policies>>, config: Option<Rc<Config>>, client_ip: String, whitelisted: bool, cap_redeem: bool, cap_body: Vec<u8>, cap_last_chunk: Vec<u8>, obfuscator: Option<(bool, bool)> }
+struct DnsPending { config: Rc<Config>, ip: std::net::IpAddr, name: String, group_id: String, suffixes: Vec<String>, remaining_hosts: Vec<String>, verification: config::Verification, stage: DnsStage }
+enum DnsStage { Ptr, Forward }
 impl Context for Stream {}
+
+const MAX_DNS_TASKS: usize = 4096;
+fn queue_dns(pending: DnsPending) {
+    DNS_QUEUE.with(|queue| {
+        let mut queue = queue.borrow_mut();
+        // shortcut: cap pending DNS work to protect Wasm memory; add an external worker for sustained higher traffic.
+        if queue.len() < MAX_DNS_TASKS { queue.push(pending); }
+        else { hostcalls::log(LogLevel::Warn, "cc spider DNS queue full").ok(); }
+    });
+}
+
+impl Root {
+    fn dispatch_dns_queue(&mut self) {
+        let available = MAX_DNS_TASKS.saturating_sub(self.dns_calls.len());
+        let tasks = DNS_QUEUE.with(|queue| {
+            let mut queue = queue.borrow_mut();
+            let count = available.min(queue.len());
+            queue.drain(..count).collect::<Vec<_>>()
+        });
+        for pending in tasks {
+            let record_type = match pending.stage { DnsStage::Ptr => "PTR", DnsStage::Forward if pending.ip.is_ipv4() => "A", DnsStage::Forward => "AAAA" };
+            let path = doh_path(&pending.name, record_type);
+            match self.dispatch_http_call(&pending.config.doh_cluster, vec![(":method", "GET"), (":path", &path), (":authority", &pending.config.doh_authority), ("accept", "application/dns-json")], None, vec![], Duration::from_millis(1500)) {
+                Ok(call) => { self.dns_calls.insert(call, pending); },
+                Err(code) => { hostcalls::log(LogLevel::Warn, &format!("cc spider DNS dispatch failed: {code:?}")).ok(); },
+            }
+        }
+    }
+}
+
+fn retry_forward(mut pending: DnsPending) {
+    if !matches!(pending.stage, DnsStage::Forward) { return; }
+    if let Some(host) = pending.remaining_hosts.pop() {
+        pending.name = host;
+        queue_dns(pending);
+    }
+}
 
 fn client_ip(source: &str, remote: &str, xff: Option<&str>) -> String {
     if source == "from-header-x-forwarded-for" {
@@ -101,6 +167,14 @@ fn client_ip(source: &str, remote: &str, xff: Option<&str>) -> String {
 struct Match { key: String, rule_id: String, detail: String, count: u64, window: u64, penalty: u64, action: RuleAction, probe: bool, stop: bool }
 
 impl Stream {
+    fn collect_spider_ips(&mut self, cfg: &Rc<Config>) {
+        let Some(ip) = self.client_ip.parse::<std::net::IpAddr>().ok() else { return };
+        let agent = self.user_agent();
+        for item in &cfg.rule_by_spider_items {
+            if !item.rule.enabled || !item.trusted_ip_collection || item.rule.match_value(&agent, &cfg.ip_groups).is_none() { continue; }
+            queue_dns(DnsPending { config: Rc::clone(cfg), ip, name: spider_dns::reverse_name(ip), group_id: item.ip_group_id.clone(), suffixes: item.domain_suffixes.clone(), remaining_hosts: Vec::new(), verification: item.verification.clone(), stage: DnsStage::Ptr });
+        }
+    }
     fn cap_challenge(&self, cfg: &Rc<Config>) -> Action {
         let ip = self.client_ip.clone(); let agent = self.user_agent();
         let now_ms = self.now().unwrap_or(0).saturating_mul(1000);
@@ -270,6 +344,31 @@ fn ip_rule_key(item: &config::IpRule, ip: &str) -> String {
     format!("ip:{}:{:?}:{count}:{window}:{}", item.id, item.threshold.counter_kind(), hex::encode(Sha256::digest(ip.as_bytes())))
 }
 
+fn spider_matches(cfg: &Config, agent: &str, ip: &str) -> (Vec<Match>, Vec<(String, Match)>) {
+    let mut matched = Vec::new();
+    let mut dynamic = Vec::new();
+    let parsed_ip = ip.parse::<IpAddr>().ok();
+    for item in &cfg.rule_by_spider_items {
+        if !item.rule.enabled { continue; }
+        let Some(key) = item.rule.match_value(agent, &cfg.ip_groups) else { continue };
+        let Some((count, window)) = key.threshold.quota() else { continue };
+        let entry = Match { key: format!("spider:{}:{window}:{ip}", item.rule.id), rule_id: item.rule.id.clone(),
+            detail: format!("User-Agent = {}", key.key), count, window, penalty: item.rule.penalty_seconds,
+            action: item.rule.action.clone(), probe: false, stop: true };
+        if !item.ip_group_enabled || parsed_ip.is_some_and(|ip| cfg.ip_group_matches(&item.ip_group_id, ip)) { matched.push(entry); }
+        else { dynamic.push((item.ip_group_id.clone(), entry)); }
+    }
+    (matched, dynamic)
+}
+
+fn spider_group_key(group_id: &str) -> String {
+    format!("cc:spider-group:{{{}}}", hex::encode(Sha256::digest(group_id.as_bytes())))
+}
+
+fn doh_path(name: &str, record_type: &str) -> String {
+    format!("/resolve?{}", url::form_urlencoded::Serializer::new(String::new()).append_pair("name", name).append_pair("type", record_type).finish())
+}
+
 impl HttpContext for Stream {
     fn on_http_request_headers(&mut self, _: usize, end_of_stream: bool) -> Action {
         let route = self.get_property(vec!["route_name"]).ok().flatten()
@@ -366,8 +465,11 @@ impl HttpContext for Stream {
             },
             None => {},
         }
-        let matches = self.matched(cfg);
-        if matches.is_empty() { return Action::Continue; }
+        let cfg = Rc::clone(cfg);
+        self.collect_spider_ips(&cfg);
+        let (mut matches, dynamic) = spider_matches(&cfg, &self.user_agent(), &self.client_ip);
+        matches.extend(self.matched(&cfg));
+        if matches.is_empty() && dynamic.is_empty() { return Action::Continue; }
         let ip = self.client_ip.clone(); let log_ip = ip.clone(); let counter_ip = ip.clone(); let agent = self.user_agent();
         let authority = self.get_http_request_header(":authority").ok().flatten().unwrap_or_default();
         let method = self.get_http_request_header(":method").ok().flatten().unwrap_or_default();
@@ -376,27 +478,9 @@ impl HttpContext for Stream {
         let now = self.now().unwrap_or(0);
         let cookie_valid = challenge::cookie_valid(&self.get_http_request_header("cookie").ok().flatten().unwrap_or_default(),
             &cfg.challenge.secret, &ip, &agent, now, cfg.challenge.ttl_seconds);
-        let query = rate_query(cfg, &matches);
-        let cluster = cluster_name(cfg);
-        match redis_call(&cluster, &query) {
-            Ok(callout) => {
-                PENDING.with(|pending| { pending.borrow_mut().insert(callout, Pending {
-                    context_id: self.context_id, config: Rc::clone(cfg), matches, cookie_valid, log_ip, counter_ip,
-                    path, authority, method, route_namespace,
-                }); });
-                Action::Pause
-            },
-            Err(error) => {
-                REDIS_HEALTH.with(|health| {
-                    if let Some(health) = health.borrow_mut().as_mut() { health.online = false; }
-                });
-                hostcalls::log(LogLevel::Error, &format!("cc Redis dispatch failed: {error}")).ok();
-                if cfg.failure_mode == FailureMode::FailClosed {
-                    hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok();
-                    Action::Pause
-                } else { Action::Continue }
-            }
-        }
+        let pending = Pending { context_id: self.context_id, config: cfg, matches, cookie_valid, log_ip, counter_ip, path, authority, method, route_namespace };
+        if dynamic.is_empty() { dispatch_rate(pending) }
+        else { dispatch_group_check(GroupPending { ip: pending.counter_ip.clone(), pending, remaining: dynamic }) }
     }
     fn on_http_request_body(&mut self, size: usize, end_of_stream: bool) -> Action {
         if !self.cap_redeem { return Action::Continue; }
@@ -486,6 +570,7 @@ impl HttpContext for Stream {
 
 struct Pending { context_id: u32, config: Rc<Config>, matches: Vec<Match>, cookie_valid: bool,
     log_ip: String, counter_ip: String, path: String, authority: String, method: String, route_namespace: String }
+struct GroupPending { pending: Pending, remaining: Vec<(String, Match)>, ip: String }
 struct VerifyPending { context_id: u32, config: Rc<Config>, ip: String, agent: String, path: String, secure: bool }
 enum CapPending {
     Issue { context_id: u32, response: serde_json::Value },
@@ -512,10 +597,12 @@ fn redis_healthy() -> bool {
 thread_local! {
     static REDIS_HEALTH: RefCell<Option<RedisHealth>> = RefCell::new(None);
     static PENDING: RefCell<HashMap<u32, Pending>> = RefCell::new(HashMap::new());
+    static GROUP_PENDING: RefCell<HashMap<u32, (GroupPending, Match)>> = RefCell::new(HashMap::new());
     static VERIFY_PENDING: RefCell<HashMap<u32, VerifyPending>> = RefCell::new(HashMap::new());
     static CAP_PENDING: RefCell<HashMap<u32, CapPending>> = RefCell::new(HashMap::new());
     static QUOTA: RefCell<HashMap<u32, (i64, i64)>> = RefCell::new(HashMap::new());
     static LOCAL_RESPONSE: RefCell<HashSet<u32>> = RefCell::new(HashSet::new());
+    static DNS_QUEUE: RefCell<Vec<DnsPending>> = RefCell::new(Vec::new());
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -629,6 +716,36 @@ fn rate_query(cfg: &Config, matches: &[Match]) -> Vec<u8> {
     resp_command(&args)
 }
 
+fn dispatch_rate(pending: Pending) -> Action {
+    if pending.matches.is_empty() { return Action::Continue; }
+    let query = rate_query(&pending.config, &pending.matches);
+    match redis_call(&cluster_name(&pending.config), &query) {
+        Ok(callout) => { PENDING.with(|calls| { calls.borrow_mut().insert(callout, pending); }); Action::Pause },
+        Err(error) => {
+            hostcalls::log(LogLevel::Error, &format!("cc Redis dispatch failed: {error}")).ok();
+            if pending.config.failure_mode == FailureMode::FailClosed {
+                hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok();
+                Action::Pause
+            } else { Action::Continue }
+        },
+    }
+}
+
+fn dispatch_group_check(mut state: GroupPending) -> Action {
+    let Some((group_id, matched)) = state.remaining.pop() else { return dispatch_rate(state.pending) };
+    let query = resp_command(&["SISMEMBER".into(), spider_group_key(&group_id), state.ip.clone()]);
+    match redis_call(&cluster_name(&state.pending.config), &query) {
+        Ok(callout) => { GROUP_PENDING.with(|calls| { calls.borrow_mut().insert(callout, (state, matched)); }); Action::Pause },
+        Err(error) => {
+            hostcalls::log(LogLevel::Error, &format!("cc spider group lookup failed: {error}")).ok();
+            if state.pending.config.failure_mode == FailureMode::FailClosed {
+                hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok();
+                Action::Pause
+            } else { dispatch_group_check(state) }
+        },
+    }
+}
+
 fn count_ip_event(cfg: &Config, ip: &str, status: Option<u32>, intercepted: bool) {
     let tag = hex::encode(Sha256::digest(cfg.rule_name.as_bytes()));
     let events: Vec<_> = cfg.rule_by_ip_items.iter().filter_map(|item| {
@@ -705,6 +822,17 @@ pub extern "C" fn proxy_on_redis_call_response(_plugin_context_id: u32, callout_
         true
     });
     if probe { return; }
+    if let Some((mut state, matched)) = GROUP_PENDING.with(|calls| calls.borrow_mut().remove(&callout_id)) {
+        if hostcalls::set_effective_context(state.pending.context_id).is_err() { return; }
+        let member = if status == 0 { redis_response(size).ok().and_then(|bytes| parse_resp(&bytes).ok()).and_then(|(reply, _)| match reply { Resp::Int(1) => Some(true), Resp::Int(0) => Some(false), _ => None }) } else { None };
+        if member.is_none() && state.pending.config.failure_mode == FailureMode::FailClosed {
+            hostcalls::send_http_response(503, vec![], Some(b"Service Unavailable")).ok();
+            return;
+        }
+        if member == Some(true) { state.pending.matches.push(matched); }
+        if dispatch_group_check(state) == Action::Continue { hostcalls::resume_http_request().ok(); }
+        return;
+    }
     if let Some(pending) = CAP_PENDING.with(|calls| calls.borrow_mut().remove(&callout_id)) {
         let context_id = match &pending { CapPending::Issue { context_id, .. } | CapPending::Redeem { context_id, .. } => *context_id };
         if hostcalls::set_effective_context(context_id).is_err() { return; }
@@ -883,6 +1011,25 @@ mod tests {
         assert!(query.contains("higress-cluster-key-rate-limit:{"));
         assert!(query.contains("$4\r\nEVAL\r\n"));
         assert_ne!(ip_rule_key(&cfg.rule_by_ip_items[0], "192.0.2.1"), ip_rule_key(&cfg.rule_by_ip_items[0], "192.0.2.2"));
+    }
+    #[test]
+    fn spider_rule_requires_ua_and_both_ip_group_sources() {
+        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_groups":[{"id":"g1","name":"trusted","cidrs":["192.0.2.0/24"]}],"rule_by_spider_items":[{"id":"spider-googlebot","limit_by_per_header":"user-agent","limit_keys":[{"key":"regexp:Googlebot","query_per_minute":2}],"action":"challenge","enabled":false,"ip_group_enabled":true,"ip_group_id":"g1"}]}"#).unwrap();
+        assert!(spider_matches(&cfg, "Googlebot", "192.0.2.1").0.is_empty());
+        let mut value = serde_json::to_value(serde_json::json!({"rule_name":"cc","redis":{"service_name":"redis"},"ip_groups":[{"id":"g1","name":"trusted","cidrs":["192.0.2.0/24"]}],"challenge":{"secret":"abcdefghijklmnopqrstuvwxyz012345"},"rule_by_spider_items":[{"id":"spider-googlebot","limit_by_per_header":"user-agent","limit_keys":[{"key":"regexp:Googlebot","query_per_minute":2}],"action":"challenge","ip_group_enabled":true,"ip_group_id":"g1"}]})).unwrap();
+        let cfg = config::parse(value.to_string().as_bytes()).unwrap();
+        assert!(spider_matches(&cfg, "Other", "192.0.2.1").0.is_empty());
+        let (static_rules, dynamic_rules) = spider_matches(&cfg, "Googlebot", "192.0.2.1");
+        assert_eq!(static_rules.len(), 1);
+        assert_eq!(static_rules[0].count, 2);
+        assert_eq!(static_rules[0].action, RuleAction::Challenge);
+        assert!(dynamic_rules.is_empty());
+        let (static_rules, dynamic_rules) = spider_matches(&cfg, "Googlebot", "198.51.100.1");
+        assert!(static_rules.is_empty());
+        assert_eq!(dynamic_rules[0].0, "g1");
+        value["rule_by_spider_items"][0]["ip_group_enabled"] = false.into();
+        let cfg = config::parse(value.to_string().as_bytes()).unwrap();
+        assert_eq!(spider_matches(&cfg, "Googlebot", "198.51.100.1").0.len(), 1);
     }
     #[test]
     fn whitelist_wins_even_when_blacklist_comes_first() {

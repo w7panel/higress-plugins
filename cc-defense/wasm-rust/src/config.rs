@@ -10,6 +10,7 @@ pub struct Config {
     #[serde(default)] pub rule_by_service_items: Vec<Rule>,
     #[serde(default, alias = "list_items")] pub rule_by_blacklist_items: Vec<ListRule>,
     #[serde(default)] pub rule_by_obfuscator_items: Vec<ObfuscatorRule>,
+    #[serde(default)] pub rule_by_spider_items: Vec<SpiderRule>,
     #[serde(default)] pub ip_groups: Vec<IpGroup>,
     #[serde(default)] pub protection_mode: ProtectionMode,
     #[serde(default)] pub local_disabled: bool,
@@ -17,6 +18,8 @@ pub struct Config {
     #[serde(default = "default_ip_source")] pub ip_source: String,
     #[serde(default)] pub failure_mode: FailureMode,
     #[serde(default)] pub challenge: Challenge,
+    #[serde(default)] pub doh_cluster: String,
+    #[serde(default)] pub doh_authority: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -187,6 +190,20 @@ pub struct ObfuscatorRule {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+pub struct SpiderRule {
+    #[serde(flatten)] pub rule: Rule,
+    #[serde(default)] pub ip_group_enabled: bool,
+    #[serde(default)] pub ip_group_id: String,
+    #[serde(default)] pub trusted_ip_collection: bool,
+    #[serde(default)] pub verification: Verification,
+    #[serde(default)] pub domain_suffixes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Verification { Ptr, #[default] Fcrdns }
+
+#[derive(Clone, Debug, Deserialize)]
 pub struct Challenge {
     #[serde(default)] pub level: ChallengeLevel,
     #[serde(default)] pub protocol: String,
@@ -224,13 +241,13 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
     let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let object = value.as_object_mut().ok_or("configuration must be an object")?;
     reject_old_fields(object)?;
-    let has_default_rules = ["rule_by_ip_items", "rule_by_service_items", "rule_by_blacklist_items", "rule_by_obfuscator_items", "list_items"].into_iter().any(|key| object.get(key)
+    let has_default_rules = ["rule_by_ip_items", "rule_by_service_items", "rule_by_blacklist_items", "rule_by_obfuscator_items", "rule_by_spider_items", "list_items"].into_iter().any(|key| object.get(key)
             .is_some_and(|value| !value.as_array().is_some_and(|items| items.is_empty())));
     let Some(rules) = object.remove("_rules_") else {
         return Ok(Policies { default: if has_default_rules || (value.get("redis").is_some() && value.get("rule_name").is_some()) { Some(parse_value(value)?) } else { None }, routes: HashMap::new() });
     };
     if object.get("redis").is_none() { return Err("global redis is required for route rules".into()); }
-    let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes", "ip_source"]
+    let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes", "ip_source", "doh_cluster", "doh_authority"]
         .into_iter().filter_map(|key| object.get(key).cloned().map(|value| (key, value))).collect();
     let global_groups = object.get("ip_groups").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
     let default = if has_default_rules || (value.get("redis").is_some() && value.get("rule_name").is_some()) { Some(parse_value(value)?) } else { None };
@@ -274,6 +291,10 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
     if cfg.ip_source != "from-remote-addr" && cfg.ip_source != "from-header-x-forwarded-for" {
         return Err("invalid IP source".into());
     }
+    if (!cfg.doh_cluster.is_empty() && (cfg.doh_cluster.len() > 256 || !cfg.doh_cluster.bytes().all(|byte| byte.is_ascii_graphic()))) ||
+        (!cfg.doh_authority.is_empty() && (cfg.doh_authority.len() > 253 || cfg.doh_authority.starts_with('.') || cfg.doh_authority.ends_with('.') || !cfg.doh_authority.split('.').all(|label| !label.is_empty() && label.len() <= 63 && !label.starts_with('-') && !label.ends_with('-') && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')))) {
+        return Err("invalid DoH upstream".into());
+    }
     let mut group_ids = std::collections::HashSet::new();
     for group in &cfg.ip_groups {
         if group.id.trim().is_empty() || group.name.trim().is_empty() || !group_ids.insert(group.id.as_str()) ||
@@ -307,9 +328,26 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
         if item.rule.id.trim().is_empty() || !ids.insert(&item.rule.id) { return Err("duplicate or empty rule ID".into()); }
         validate_rule(&item.rule)?;
     }
+    for item in &cfg.rule_by_spider_items {
+        if item.rule.id.trim().is_empty() || !ids.insert(&item.rule.id) { return Err("duplicate or empty rule ID".into()); }
+        validate_rule(&item.rule)?;
+        if item.rule.selector().is_none_or(|(kind, name)| !["header", "per_header"].contains(&kind) || !name.eq_ignore_ascii_case("user-agent")) || item.rule.limit_keys.len() != 1 {
+            return Err("spider rule needs one user-agent value".into());
+        }
+        if item.rule.limit_keys.iter().any(|key| validate_threshold(&key.threshold).is_err() || key.threshold.counter_kind() != CounterKind::Query) {
+            return Err("spider rule needs one query threshold".into());
+        }
+        if (item.ip_group_enabled || item.trusted_ip_collection) && !cfg.ip_groups.iter().any(|group| group.id == item.ip_group_id) {
+            return Err("spider rule needs an existing nonempty IP group".into());
+        }
+        if item.trusted_ip_collection && (cfg.doh_cluster.is_empty() || cfg.doh_authority.is_empty() || item.domain_suffixes.is_empty() || item.domain_suffixes.iter().any(|suffix| !valid_dns_suffix(suffix))) {
+            return Err("trusted IP collection needs a DoH upstream and domain suffixes".into());
+        }
+    }
     let challenge_enabled = cfg.protection_mode != ProtectionMode::Observe && (cfg.rule_by_ip_items.iter().any(|i| i.enabled && i.threshold.action == Action::Challenge)
         || cfg.rule_by_service_items.iter().any(|r| r.enabled && r.action == Action::Challenge)
-        || cfg.rule_by_blacklist_items.iter().any(|i| i.rule.enabled && i.action == ListAction::Challenge));
+        || cfg.rule_by_blacklist_items.iter().any(|i| i.rule.enabled && i.action == ListAction::Challenge)
+        || cfg.rule_by_spider_items.iter().any(|i| i.rule.enabled && i.rule.action == Action::Challenge));
     if challenge_enabled && cfg.challenge.secret.len() < 32 {
         return Err("challenge.secret must have at least 32 bytes".into());
     }
@@ -321,6 +359,16 @@ fn reject_old_fields(object: &serde_json::Map<String, serde_json::Value>) -> Res
         if object.contains_key(key) { return Err(format!("unsupported old configuration field: {key}")); }
     }
     Ok(())
+}
+
+fn valid_dns_suffix(value: &str) -> bool {
+    value.starts_with('.') && value.len() <= 254 && value[1..].split('.').all(|label| !label.is_empty() && label.len() <= 63 && !label.starts_with('-') && !label.ends_with('-') && label.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+}
+
+impl Config {
+    pub fn ip_group_matches(&self, id: &str, ip: IpAddr) -> bool {
+        self.ip_groups.iter().find(|group| group.id == id).is_some_and(|group| group.matches_ip(ip))
+    }
 }
 
 fn validate_threshold(t: &Threshold) -> Result<(), String> {
@@ -640,5 +688,37 @@ mod tests {
     fn legacy_list_field_remains_active_until_saved_in_new_shape() {
         let policies = parse_policies(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"list_items":[{"id":"10001","limit_by_header":"x-user","limit_keys":[{"key":"alice"}],"action":"allow"}]}"#).unwrap();
         assert_eq!(policies.default.unwrap().rule_by_blacklist_items.len(), 1);
+    }
+    #[test]
+    fn spider_rules_require_ua_threshold_and_existing_group_for_collection() {
+        let mut value = serde_json::json!({
+            "rule_name":"cc", "redis":{"service_name":"redis"},
+            "doh_cluster":"outbound|443||dns.google", "doh_authority":"dns.google",
+            "ip_groups":[{"id":"g1","name":"trusted","cidrs":["192.0.2.0/24"]}],
+            "rule_by_spider_items":[{"id":"spider-googlebot","limit_by_per_header":"user-agent","limit_keys":[{"key":"regexp:Googlebot","query_per_minute":10}],"action":"block","ip_group_enabled":true,"ip_group_id":"g1","trusted_ip_collection":true,"verification":"fcrdns","domain_suffixes":[".googlebot.com"]}]
+        });
+        assert!(parse_value(value.clone()).is_ok());
+        value["rule_by_spider_items"][0]["ip_group_id"] = "missing".into();
+        assert!(parse_value(value.clone()).unwrap_err().contains("IP group"));
+        value["rule_by_spider_items"][0]["ip_group_id"] = "g1".into();
+        value["rule_by_spider_items"][0]["domain_suffixes"] = serde_json::json!([".googlebot.com.evil"]);
+        assert!(parse_value(value.clone()).is_ok());
+        value["rule_by_spider_items"][0]["domain_suffixes"] = serde_json::json!(["googlebot.com"]);
+        assert!(parse_value(value).unwrap_err().contains("domain suffixes"));
+        let invalid = serde_json::json!({"rule_name":"cc","redis":{"service_name":"redis"},"doh_cluster":"bad\ncluster"});
+        assert!(parse_value(invalid).unwrap_err().contains("DoH upstream"));
+    }
+    #[test]
+    fn spider_and_obfuscator_rules_coexist_with_unique_ids() {
+        let mut value = serde_json::json!({
+            "rule_name":"cc", "redis":{"service_name":"redis"},
+            "rule_by_obfuscator_items":[{"id":"obfuscator-1","limit_by_header":"x-protect","limit_keys":[{"key":"yes"}]}],
+            "rule_by_spider_items":[{"id":"spider-1","limit_by_header":"user-agent","limit_keys":[{"key":"Bot","query_per_minute":2}],"action":"block"}]
+        });
+        let cfg = parse_value(value.clone()).unwrap();
+        assert_eq!(cfg.rule_by_obfuscator_items.len(), 1);
+        assert_eq!(cfg.rule_by_spider_items.len(), 1);
+        value["rule_by_spider_items"][0]["id"] = "obfuscator-1".into();
+        assert!(parse_value(value).unwrap_err().contains("duplicate"));
     }
 }

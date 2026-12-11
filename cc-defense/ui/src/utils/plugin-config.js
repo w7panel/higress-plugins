@@ -109,9 +109,11 @@ export function persistPluginConfig(config, keys) {
     delete saved.failure_mode
     delete saved.error_status_codes
     delete saved.ip_source
+    delete saved.doh_cluster
+    delete saved.doh_authority
   }
-  const hasRules = Boolean(saved.rule_by_ip_items?.length || saved.rule_by_service_items?.length || saved.rule_by_blacklist_items?.length || saved.rule_by_obfuscator_items?.length)
-  const hadRules = Boolean(pluginState.config.rule_by_ip_items?.length || pluginState.config.rule_by_service_items?.length || pluginState.config.rule_by_blacklist_items?.length || pluginState.config.rule_by_obfuscator_items?.length)
+  const hasRules = Boolean(saved.rule_by_ip_items?.length || saved.rule_by_service_items?.length || saved.rule_by_blacklist_items?.length || saved.rule_by_obfuscator_items?.length || saved.rule_by_spider_items?.length)
+  const hadRules = Boolean(pluginState.config.rule_by_ip_items?.length || pluginState.config.rule_by_service_items?.length || pluginState.config.rule_by_blacklist_items?.length || pluginState.config.rule_by_obfuscator_items?.length || pluginState.config.rule_by_spider_items?.length)
   const enabled = scope === 'rule' ? requestedEnabled || (hasRules && !hadRules && pluginState.config.local_disabled !== true) : requestedEnabled
   if (enabled) delete saved.local_disabled
   else saved.local_disabled = true

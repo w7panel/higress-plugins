@@ -44,6 +44,13 @@
         <a-form-item label="客户端 IP 来源"><a-select popup-container="#app" v-model="form.ip_source"><a-option value="from-header-x-forwarded-for">from-header-x-forwarded-for</a-option><a-option value="from-remote-addr">from-remote-addr</a-option></a-select></a-form-item>
       </a-form>
     </div>
+    <div class="settings-section">
+      <h2>系统配置 · 可信 IP 采集</h2>
+      <a-form layout="vertical" class="settings-form">
+        <a-form-item label="DoH 上游 Cluster"><a-input v-model="form.doh_cluster" placeholder="例如 outbound|443||dns.google" /></a-form-item>
+        <a-form-item label="DoH Host"><a-input v-model="form.doh_authority" placeholder="例如 dns.google" /></a-form-item>
+      </a-form>
+    </div>
     </template>
 
     <div v-if="pluginState.configScope === 'global'" class="page-actions">
@@ -65,6 +72,8 @@ export default {
         failure_mode: config.failure_mode || 'fail_open',
         error_status_codes: (config.error_status_codes || [403, 404]).map(String),
         ip_source: config.ip_source || 'from-header-x-forwarded-for',
+        doh_cluster: config.doh_cluster || '',
+        doh_authority: config.doh_authority || '',
         redis: {
           service_name: config?.redis?.service_name || '',
           service_port: Number(config?.redis?.service_port || 6379),
@@ -95,6 +104,8 @@ export default {
         failure_mode: this.form.failure_mode,
         error_status_codes: [...new Set(this.form.error_status_codes.map(Number))],
         ip_source: this.form.ip_source,
+        doh_cluster: this.form.doh_cluster.trim(),
+        doh_authority: this.form.doh_authority.trim(),
         redis: {
           service_name: this.form.redis.service_name,
           service_port: Number(this.form.redis.service_port || 6379),
@@ -111,7 +122,7 @@ export default {
       if (!this.validate()) return
       this.saving = true
       try {
-        await persistPluginConfig(this.buildConfig(), ['redis', 'failure_mode', 'error_status_codes', 'ip_source'])
+        await persistPluginConfig(this.buildConfig(), ['redis', 'failure_mode', 'error_status_codes', 'ip_source', 'doh_cluster', 'doh_authority'])
         this.$message.success('配置已保存')
       } catch (error) {
         this.$message.error(error?.message || '配置保存失败')
