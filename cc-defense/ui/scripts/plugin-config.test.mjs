@@ -88,6 +88,13 @@ test('blacklist view creates prefixed IDs and persists each rule switch', async 
   assert.equal(view.items[0].enabled, false)
   module.exports.methods.add.call(view)
   assert.equal(view.draft.id, 'blacklist-10001')
+  view.draft.ruleName = 'Known bots'
+  view.draft.name = 'user-agent'
+  view.draft.matchValue = 'Bot'
+  view.save = async () => module.exports.methods.persistCurrent.call(view)
+  module.exports.methods.confirmDraft.call(view)
+  await view.save()
+  assert.equal(saved.rule_by_blacklist_items[1].name, 'Known bots')
   view.items[0].enabled = true
   await module.exports.methods.persistCurrent.call(view)
   assert.equal(saved.rule_by_blacklist_items[0].enabled, true)

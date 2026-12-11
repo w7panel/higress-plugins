@@ -1,6 +1,6 @@
 <template>
   <section class="page">
-    <a-alert type="info" class="tip">开启防抓取后，网页内容将会被动态加密保护。</a-alert>
+    <a-alert type="info" class="tip">网页内容将按规则进行动态加密保护，可防止恶意抓取。</a-alert>
     <div class="row heading"><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增规则</a-button></div>
     <a-table :columns="columns" :data="items" row-key="id" :pagination="false">
       <template #condition="{ record }">{{ typeNames[record.type] }} {{ record.type === 'limit_by_per_ip' ? clientIpSource : record.type.includes('consumer') ? 'x-mse-consumer' : record.name }} = {{ matchText(record) }}</template>
@@ -12,7 +12,7 @@
       <template #state="{ record }"><a-switch v-model="record.enabled" @change="save" /></template>
     </a-table>
     <a-alert v-if="saveError" type="error">{{ saveError }} <a-link @click="save">重试</a-link></a-alert>
-    <a-modal :visible="!!draft" :title="draft?.editing ? '编辑防抓取规则' : '新增防抓取规则'" :footer="false" @cancel="draft = null">
+    <a-modal :visible="!!draft" :title="draft?.editing ? '编辑页面保护规则' : '新增页面保护规则'" :footer="false" @cancel="draft = null">
       <template v-if="draft">
       <a-form layout="vertical">
         <a-form-item label="匹配条件">

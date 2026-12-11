@@ -21,6 +21,7 @@ const state = { ...component.data(), ipGroups: [{ id: 'g1', name: 'trusted', cid
 assert(state.items.length >= 7)
 assert(state.items.every(item => !item.enabled && item.configured === false))
 assert.equal(state.items.find(item => item.id === 'spider-googlebot').verification, 'fcrdns')
+assert.equal(state.items.find(item => item.id === 'spider-googlebot').name, 'Googlebot')
 const google = state.items.find(item => item.id === 'spider-googlebot')
 google.enabled = true
 google.configured = true
@@ -29,19 +30,30 @@ assert.equal(saved.rule_by_spider_items.length, 1)
 assert.equal(saved.rule_by_spider_items[0].limit_by_per_header, 'user-agent')
 assert.deepEqual(JSON.parse(JSON.stringify(saved.rule_by_spider_items[0].limit_keys)), [{ key: 'regexp:Googlebot' }])
 assert.equal(saved.rule_by_spider_items[0].trusted_ip_collection, false)
+assert.equal(saved.rule_by_spider_items[0].name, 'Googlebot')
 
 const newState = { ...component.data(), ipGroups: state.ipGroups, save() {} }
 newState.items.push({ id: 'spider-aaaaaaaaaa' })
 component.methods.add.call(newState)
 newState.draft.value = 'NewBot'
+newState.draft.name = 'New bot'
+newState.draft.action = 'allow'
 component.methods.confirm.call(newState)
 assert.equal(newState.items.at(-1).id, 'spider-cccccccccc')
 assert.match(newState.items.at(-1).id, /^spider-[a-z]{10}$/)
 assert.equal(randomCalls, 20)
+assert.equal(newState.items.at(-1).action, 'allow')
 
 pluginState.config.rule_by_spider_items = [{ id: 'spider-legacy', enabled: true, limit_by_header: 'user-agent', limit_keys: [{ key: 'OldBot', query_per_minute: 60 }], action: 'block' }]
 const legacyState = { ...component.data(), ipGroups: state.ipGroups, save() {} }
 const legacy = legacyState.items.find(item => item.id === 'spider-legacy')
 component.methods.edit.call(legacyState, legacy)
+legacyState.draft.name = 'Legacy bot'
 component.methods.confirm.call(legacyState)
 assert.equal(legacyState.items.find(item => item.value === 'OldBot').id, 'spider-legacy')
+assert.equal(legacyState.items.find(item => item.value === 'OldBot').name, 'Legacy bot')
+
+pluginState.config.rule_by_spider_items[0].action = 'challenge'
+const challengeState = { ...component.data(), ipGroups: state.ipGroups }
+await component.methods.save.call(challengeState)
+assert.equal(saved.rule_by_spider_items[0].action, 'challenge')

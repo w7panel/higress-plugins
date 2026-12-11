@@ -76,7 +76,7 @@ impl Threshold {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub enum Action { #[default] Block, Challenge }
+pub enum Action { #[default] Block, Challenge, Allow }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct IpRule {
@@ -307,12 +307,14 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
     let mut ids = std::collections::HashSet::new();
     for item in &cfg.rule_by_ip_items {
         validate_threshold(&item.threshold)?;
+        if item.threshold.action == Action::Allow { return Err("allow action is only supported by spider rules".into()); }
         if item.id.trim().is_empty() || !ids.insert(&item.id) { return Err("duplicate or empty rule ID".into()); }
     }
     if cfg.rule_by_service_items.len() > 10 { return Err("at most 10 service rules".into()); }
     for rule in &cfg.rule_by_service_items {
         if rule.id.trim().is_empty() || !ids.insert(&rule.id) { return Err("duplicate or empty rule ID".into()); }
         validate_rule(rule)?;
+        if rule.action == Action::Allow { return Err("allow action is only supported by spider rules".into()); }
         for item in &rule.limit_keys {
             validate_threshold(&item.threshold)?;
             if item.threshold.counter_kind() != CounterKind::Query {

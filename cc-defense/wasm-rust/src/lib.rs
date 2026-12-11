@@ -737,6 +737,7 @@ fn spider_match_index(matches: &[Match]) -> Option<usize> {
 
 fn respond_spider(mut pending: Pending, index: usize) -> Action {
     let cfg = &pending.config;
+    if pending.matches[index].action == RuleAction::Allow { return Action::Continue; }
     if cfg.protection_mode == ProtectionMode::Observe {
         emit_event(&pending, index, "observe", 0);
         pending.matches.remove(index);
@@ -1063,6 +1064,11 @@ mod tests {
         value["rule_by_spider_items"][0]["ip_group_enabled"] = false.into();
         let cfg = config::parse(value.to_string().as_bytes()).unwrap();
         assert_eq!(spider_matches(&cfg, "Googlebot", "198.51.100.1").0.len(), 1);
+    }
+    #[test]
+    fn named_spider_allow_rule_parses_and_matches() {
+        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_spider_items":[{"id":"spider-bot","name":"Trusted bot","limit_by_header":"user-agent","limit_keys":[{"key":"Bot"}],"action":"allow"}]}"#).unwrap();
+        assert_eq!(spider_matches(&cfg, "Bot", "192.0.2.1").0[0].action, RuleAction::Allow);
     }
     #[test]
     fn whitelist_wins_even_when_blacklist_comes_first() {

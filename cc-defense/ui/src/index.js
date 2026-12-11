@@ -29,7 +29,7 @@ const router = createRouter({
       path: '/obfuscator',
       name: 'obfuscator',
       component: ObfuscatorView,
-      meta: { title: '防抓取管理' },
+      meta: { title: '页面保护' },
     },
     {
       path: '/challenge',

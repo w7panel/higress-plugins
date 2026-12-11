@@ -28,22 +28,22 @@ const router = createRouter({
       meta: { title: '黑白名单' },
     },
     {
+      path: '/spiders',
+      name: 'spiders',
+      component: SpiderView,
+      meta: { title: '爬虫治理' },
+    },
+    {
       path: '/obfuscator',
       name: 'obfuscator',
       component: ObfuscatorView,
-      meta: { title: '防抓取管理' },
+      meta: { title: '页面保护' },
     },
     {
       path: '/ip-groups',
       name: 'ip-groups',
       component: IpGroupsView,
       meta: { title: 'IP 组管理' },
-    },
-    {
-      path: '/spiders',
-      name: 'spiders',
-      component: SpiderView,
-      meta: { title: '爬虫治理' },
     },
     {
       path: '/challenge',

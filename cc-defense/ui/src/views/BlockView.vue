@@ -2,7 +2,8 @@
   <section class="page">
     <div class="row heading"><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增规则</a-button></div>
     <a-table :columns="columns" :data="items" row-key="id" :pagination="false">
-      <template #condition="{ record }">{{ typeNames[record.type] }} {{ record.type === 'limit_by_per_ip' ? 'REMOTE_ADDR' : record.type.includes('consumer') ? 'x-mse-consumer' : record.name }} = {{ matchText(record) }}</template>
+      <template #ruleName="{ record }"><div>{{ record.ruleName || '未命名规则' }}</div><small class="rule-id">{{ record.id }}</small></template>
+      <template #condition="{ record }">{{ typeNames[record.type] }} {{ record.type === 'limit_by_per_ip' ? clientIpSource : record.type.includes('consumer') ? 'x-mse-consumer' : record.name }} = {{ matchText(record) }}</template>
       <template #action="{ record }">{{ actionNames[record.action] }}</template>
       <template #operation="{ record }">
         <a-link @click="edit(record)">编辑</a-link>
@@ -14,6 +15,7 @@
     <a-modal :visible="!!draft" :title="draft?.editing ? '编辑黑白名单' : '新增黑白名单'" :footer="false" @cancel="draft = null">
       <template v-if="draft">
       <a-form layout="vertical">
+        <a-form-item label="名称"><a-input v-model="draft.ruleName" maxlength="80" placeholder="规则名称" /></a-form-item>
         <a-form-item label="匹配条件">
           <a-select popup-container=".arco-modal" v-model="draft.matchType" :disabled="draft.matchType === 'consumer'" @change="draft.name = ''; draft.matchValue = ''; draft.matchMode = draft.matchType === 'ip' ? 'range' : 'exact'; draft.all = false">
             <a-option value="header">请求 Header</a-option>
@@ -24,7 +26,7 @@
           </a-select>
         </a-form-item>
         <a-form-item v-if="draft.matchType !== 'consumer'" label="匹配名称">
-          <a-input v-if="draft.matchType === 'ip'" model-value="" disabled />
+          <a-input v-if="draft.matchType === 'ip'" :model-value="clientIpSource" disabled />
           <a-input v-else v-model="draft.name" placeholder="Header、参数或 Cookie 名称" />
         </a-form-item>
         <a-form-item label="匹配值">
@@ -47,14 +49,14 @@
 </template>
 
 <script>
-import { clone, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { clientIpSource, clone, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
 import { buildMatch, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
-const fresh = id => ({ id, enabled: true, type: 'limit_by_header', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', value: '', action: 'block' })
+const fresh = id => ({ id, ruleName: '', enabled: true, type: 'limit_by_header', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', value: '', action: 'block' })
 const nextId = items => { const used = new Set(items.map(item => String(item.id))); let id = 10001; while (used.has(`blacklist-${id}`)) id += 1; return `blacklist-${id}` }
 const columns = [
-  { title: 'ID', dataIndex: 'id', width: 160 },
+  { title: '名称 / ID', slotName: 'ruleName', width: 180 },
   { title: '匹配条件', slotName: 'condition' },
   { title: '执行动作', slotName: 'action', width: 130 },
   { title: '操作', slotName: 'operation', width: 150 },
@@ -76,16 +78,18 @@ export default {
         const type = Object.keys(item).find(key => key.startsWith('limit_by_')) || 'limit_by_header'
         const value = item.limit_keys?.[0]?.key || ''
         const match = readMatch(type, value)
-        return { id: item.id || `blacklist-${10001 + index}`, enabled: item.enabled !== false, type, name: type === 'limit_by_per_ip' ? '' : item[type], value, matchType: type.includes('consumer') ? 'consumer' : match.type, matchMode: match.mode, matchValue: match.value, all: match.all, action: item.action || 'block' }
+        return { id: item.id || `blacklist-${10001 + index}`, ruleName: item.name || '', enabled: item.enabled !== false, type, name: type === 'limit_by_per_ip' ? '' : item[type], value, matchType: type.includes('consumer') ? 'consumer' : match.type, matchMode: match.mode, matchValue: match.value, all: match.all, action: item.action || 'block' }
       }),
     }
   },
-  computed: { ipGroups },
+  computed: { clientIpSource, ipGroups },
   methods: {
     matchText(item) { return item.all ? '全量匹配' : item.matchMode === 'group' ? `IP 组：${this.ipGroups.find(group => group.id === item.matchValue)?.name || '已删除'}` : `${item.matchMode === 'prefix' ? '前缀：' : item.matchMode === 'regex' ? '正则：' : ''}${item.matchValue}` },
     add() { this.draft = { ...fresh(nextId(this.items)), editing: false } },
     edit(item) { this.draft = { ...item, editing: true }; if (item.matchType === 'ip' && item.matchMode === 'exact') { this.draft.matchMode = 'range'; this.draft.matchValue = `${item.matchValue}/${item.matchValue.includes(':') ? 128 : 32}` } },
     confirmDraft() {
+      if (!this.draft.ruleName?.trim()) return this.$message.error('请填写名称')
+      this.draft.ruleName = this.draft.ruleName.trim()
       if (this.draft.matchType === 'ip') this.draft.name = ''
       if (!['consumer', 'ip'].includes(this.draft.matchType) && !this.draft.name?.trim()) return this.$message.error('请填写匹配名称')
       if (this.draft.matchType === 'ip' && this.draft.matchMode === 'group' && !this.draft.all && !this.ipGroups.some(group => group.id === this.draft.matchValue)) return this.$message.error('请选择有效的 IP 组')
@@ -124,11 +128,11 @@ export default {
         }
       }
       const config = clone(pluginState.config)
-      config.rule_by_blacklist_items = this.items.map(item => ({ id: item.id, enabled: item.enabled, [item.type]: item.type.includes('consumer') || item.type === 'limit_by_per_ip' ? '' : item.name, limit_keys: [{ key: item.value }], action: item.action }))
+      config.rule_by_blacklist_items = this.items.map(item => ({ id: item.id, ...(item.ruleName ? { name: item.ruleName } : {}), enabled: item.enabled, [item.type]: item.type.includes('consumer') || item.type === 'limit_by_per_ip' ? '' : item.name, limit_keys: [{ key: item.value }], action: item.action }))
       await persistPluginConfig(config, ['rule_by_blacklist_items'])
     },
   },
 }
 </script>
 
-<style scoped>.row{display:flex;align-items:center;justify-content:space-between;gap:16px}.heading{margin-bottom:16px}.heading h3{margin:0;font-size:16px}.actions{justify-content:flex-end;margin-top:16px}.field-label{display:inline-flex;align-items:center;gap:12px;white-space:nowrap}.match-fields{display:grid;grid-template-columns:1fr 2fr;gap:16px;width:100%}.match-fields>*{min-width:0;width:100%}</style>
+<style scoped>.row{display:flex;align-items:center;justify-content:space-between;gap:16px}.heading{margin-bottom:16px}.heading h3{margin:0;font-size:16px}.actions{justify-content:flex-end;margin-top:16px}.field-label{display:inline-flex;align-items:center;gap:12px;white-space:nowrap}.match-fields{display:grid;grid-template-columns:1fr 2fr;gap:16px;width:100%}.match-fields>*{min-width:0;width:100%}.rule-id{color:#86909c;font-size:12px}</style>
