@@ -2,6 +2,7 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import RateLimitView from '@/views/RateLimitView.vue'
 import ResponseRedisView from '@/views/ResponseRedisView.vue'
 import BlockView from '@/views/BlockView.vue'
+import ObfuscatorView from '@/views/ObfuscatorView.vue'
 import ChallengeView from '@/views/ChallengeView.vue'
 import LogsView from '@/views/LogsView.vue'
 
@@ -23,6 +24,12 @@ const router = createRouter({
       name: 'blocks',
       component: BlockView,
       meta: { title: '黑白名单' },
+    },
+    {
+      path: '/obfuscator',
+      name: 'obfuscator',
+      component: ObfuscatorView,
+      meta: { title: '防抓取管理' },
     },
     {
       path: '/challenge',

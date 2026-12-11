@@ -4,13 +4,15 @@
 
 ## 配置
 
-系统配置维护 Redis、人机验证、故障模式、`error_status_codes`（默认 `[403,404]`）和 `ip_source`（默认 `from-header-x-forwarded-for`）。域名配置维护 `rule_name`、`protection_mode`、`rule_by_ip_items`、`rule_by_service_items` 与 `rule_by_blacklist_items`，并继承系统配置的客户端 IP 来源和错误页状态码。旧字段 `global_rule`、`rule_items`、`show_limit_quota_header` 已废弃，网关会拒绝旧配置。
+系统配置维护 Redis、人机验证、故障模式、`error_status_codes`（默认 `[403,404]`）和 `ip_source`（默认 `from-header-x-forwarded-for`）。域名配置维护 `rule_name`、`protection_mode`、`rule_by_ip_items`、`rule_by_service_items`、`rule_by_blacklist_items` 与 `rule_by_obfuscator_items`，并继承系统配置的客户端 IP 来源和错误页状态码。旧字段 `global_rule`、`rule_items`、`show_limit_quota_header` 已废弃，网关会拒绝旧配置。
 
 `rule_by_ip_items` 是按 IP 的基础防护规则。每条包含稳定 `id`、`enabled`、一个阈值、`penalty_seconds` 和 `action`。阈值前缀 `query_`、`intercept_`、`error_` 分别统计访问、拦截和错误页次数。客户端 IP 来源（`from-header-x-forwarded-for` 或 `from-remote-addr`）和错误页状态码由系统配置统一设置。XFF 模式取第一项有效 IP；缺失或无效时回退到连接地址。限流、日志和验证 Cookie 使用同一个有效 IP。入口未清洗 XFF 时，客户端可伪造第一项。
 
 `rule_by_service_items` 最多 10 条主规则。每条包含稳定 `id`、匹配类型及名称、`enabled`、`action`、`penalty_seconds`，以及 1–100 条 `limit_keys` 子规则。相同类型和名称的新增规则在界面中合并为子规则。服务规则的子阈值使用 `query_` 系列。`rule_by_blacklist_items` 保存黑白名单，新规则 ID 使用 `blacklist-` 前缀，每条可单独设置 `enabled`。白名单优先于禁止访问，禁止访问优先于人机验证。旧 `list_items` 配置仍可读取，界面保存时改写为新字段。源 IP 规则以 `limit_by_per_ip: ""` 表示匹配类型，IP 来源统一取系统配置的 `ip_source`。
 
 全局配置的 `ip_groups` 保存全局 IP 组，域名规则可另存本域名的 `ip_groups`，运行时合并使用。每组包含稳定 `id`、`name`、`cidrs`（每项必须为 CIDR）和 `regions`。附加地址格式为 `{ "field": "country|province|city|isp", "value": "CN", "exclude": false }`；国家使用 ip2region 的国家代码（旧名称仍兼容），城市可附带 `province` 限定省份，省市和未分组 ISP 按 ip2region 的名称匹配；分组 ISP 可附带 `isp_type`，按 `ui/src/utils/isp-groups.json` 中列出的全部原始名称匹配。运营商选择器提供基础运营商、云厂商/IDC、港澳台运营商、其他运营商，以及“其他”中的全部原始名称。多个 CIDR 和附加地址是或关系，先匹配 CIDR。前端选择项由 `ui/scripts/generate-region-options.py` 从内置 IPv4/IPv6 xdb 生成，更新数据库后需重新运行该脚本。源 IP 规则使用 `limit_keys[].key: "group:<组 ID>"` 引用。删除组后，引用它的规则不会匹配，需同步修改规则。ip2region IPv4/IPv6 xdb 数据来自 [ip2region](https://github.com/lionsoul2014/ip2region) 的 `babade7432a50f33f683d30ff9f2872ce9d4ca67` 提交，许可证见 `wasm-rust/assets/IP2REGION-LICENSE.md`。
+
+`rule_by_obfuscator_items` 使用与黑白名单相同的匹配类型和 `limit_keys`，首条启用且匹配的规则生效。HTML 始终加密；`encrypt_css` 和 `encrypt_js` 默认开启，可分别关闭内嵌 CSS/JS 处理。网关仅改写状态 200、未压缩、UTF-8 的 `text/html` 响应；独立 CSS/JS、带 `no-transform` 的响应及超过 1 MiB 的页面保持原样。改写响应移除长度与内容校验头，并设置 `Cache-Control: no-store`。源码使用固定版本的 ssukka_core，许可证为 MIT。
 
 Redis 故障模式作用于所有请求：`fail_closed` 在 Redis 不可用时返回 503，`fail_open` 放行。网关每秒探测一次 Redis，正常请求不会为故障检测额外发起 Redis 调用；`fail_closed` 在首次探测成功前也返回 503。
 

@@ -5,7 +5,7 @@ mod cap_hashwx;
 mod cap_instrumentation;
 mod cap_protocol;
 
-use config::{Action as RuleAction, Config, CounterKind, FailureMode, ListAction, ProtectionMode};
+use config::{Action as RuleAction, Config, CounterKind, FailureMode, ListAction, ObfuscatorRule, ProtectionMode};
 use proxy_wasm::{hostcalls, traits::{Context, HttpContext, RootContext}, types::{Action, BufferType, ContextType, LogLevel}};
 use sha2::{Digest, Sha256};
 use serde_json::json;
@@ -80,11 +80,11 @@ impl RootContext for Root {
         }
     }
     fn create_http_context(&self, context_id: u32) -> Option<Box<dyn HttpContext>> {
-        Some(Box::new(Stream { context_id, policies: self.policies.clone(), config: None, client_ip: String::new(), whitelisted: false, cap_redeem: false, cap_body: Vec::new(), cap_last_chunk: Vec::new() }))
+        Some(Box::new(Stream { context_id, policies: self.policies.clone(), config: None, client_ip: String::new(), whitelisted: false, cap_redeem: false, cap_body: Vec::new(), cap_last_chunk: Vec::new(), obfuscator: None }))
     }
 }
 
-struct Stream { context_id: u32, policies: Option<Rc<Policies>>, config: Option<Rc<Config>>, client_ip: String, whitelisted: bool, cap_redeem: bool, cap_body: Vec<u8>, cap_last_chunk: Vec<u8> }
+struct Stream { context_id: u32, policies: Option<Rc<Policies>>, config: Option<Rc<Config>>, client_ip: String, whitelisted: bool, cap_redeem: bool, cap_body: Vec<u8>, cap_last_chunk: Vec<u8>, obfuscator: Option<(bool, bool)> }
 impl Context for Stream {}
 
 fn client_ip(source: &str, remote: &str, xff: Option<&str>) -> String {
@@ -250,6 +250,21 @@ fn list_action(cfg: &Config, value_for: impl Fn(&str, &str) -> Option<String>) -
     blocked.map(|id| (ListAction::Block, id)).or_else(|| challenged.map(|id| (ListAction::Challenge, id)))
 }
 
+fn obfuscator_rule(cfg: &Config, value_for: impl Fn(&str, &str) -> Option<String>) -> Option<&ObfuscatorRule> {
+    cfg.rule_by_obfuscator_items.iter().find(|item| {
+        if !item.rule.enabled { return false; }
+        let Some((kind, name)) = item.rule.selector() else { return false };
+        value_for(kind, name).is_some_and(|value| item.rule.match_value(&value, &cfg.ip_groups).is_some())
+    })
+}
+
+fn obfuscate_html(html: &str, css: bool, js: bool) -> Result<String, String> {
+    ssukka_core::Obfuscator::builder()
+        .rename_classes(css).rename_ids(css).minify_css(css).unicode_escape_selectors(css)
+        .minify_js(js).encode_js_strings(js)
+        .build().obfuscate(html).map_err(|error| error.to_string())
+}
+
 fn ip_rule_key(item: &config::IpRule, ip: &str) -> String {
     let (count, window) = item.threshold.quota().expect("validated threshold");
     format!("ip:{}:{:?}:{count}:{window}:{}", item.id, item.threshold.counter_kind(), hex::encode(Sha256::digest(ip.as_bytes())))
@@ -300,6 +315,8 @@ impl HttpContext for Stream {
             }
             return self.verify_request(cfg);
         }
+        self.obfuscator = obfuscator_rule(cfg, |kind, name| self.value_for(kind, name))
+            .map(|rule| (rule.encrypt_css, rule.encrypt_js));
         match list_action(cfg, |kind, name| self.value_for(kind, name)) {
             Some((ListAction::Allow, _)) => { self.whitelisted = true; return Action::Continue; },
             Some((action @ (ListAction::Block | ListAction::Challenge), rule_id)) => {
@@ -417,6 +434,24 @@ impl HttpContext for Stream {
                 }
             }
         }
+        if local_response { self.obfuscator = None; }
+        if self.obfuscator.is_some() {
+            let status = self.get_http_response_header(":status").ok().flatten();
+            let content_type = self.get_http_response_header("content-type").ok().flatten().unwrap_or_default().to_ascii_lowercase();
+            let mut content_parts = content_type.split(';').map(str::trim);
+            let html = content_parts.next() == Some("text/html");
+            let charset_ok = content_parts.all(|part| part.split_once('=').is_none_or(|(key, value)|
+                key.trim() != "charset" || value.trim().trim_matches('"') == "utf-8"));
+            let cache_control = self.get_http_response_header("cache-control").ok().flatten().unwrap_or_default().to_ascii_lowercase();
+            if status.as_deref() != Some("200") || !html || !charset_ok ||
+                self.get_http_response_header("content-encoding").ok().flatten().is_some_and(|value| !value.eq_ignore_ascii_case("identity")) ||
+                cache_control.contains("no-transform") {
+                self.obfuscator = None;
+            } else {
+                for header in ["content-length", "etag", "content-md5", "digest"] { self.remove_http_response_header(header).ok(); }
+                self.set_http_response_header("cache-control", Some("no-store")).ok();
+            }
+        }
         QUOTA.with(|quota| {
             if let Some((limit, remaining)) = quota.borrow_mut().remove(&self.context_id) {
                 if self.config.as_ref().is_some_and(|c| c.protection_mode == ProtectionMode::Observe) {
@@ -425,6 +460,22 @@ impl HttpContext for Stream {
                 }
             }
         });
+        Action::Continue
+    }
+    fn on_http_response_body(&mut self, size: usize, end_of_stream: bool) -> Action {
+        let Some((css, js)) = self.obfuscator else { return Action::Continue };
+        // shortcut: pass through HTML larger than 1 MiB; a streaming obfuscator is needed for larger pages.
+        if size > 1024 * 1024 { self.obfuscator = None; return Action::Continue; }
+        if !end_of_stream { return Action::Pause; }
+        self.obfuscator = None;
+        let Some(body) = self.get_http_response_body(0, size).ok().flatten() else { return Action::Continue };
+        let Ok(html) = std::str::from_utf8(&body) else { return Action::Continue };
+        match obfuscate_html(html, css, js) {
+            Ok(output) => { if let Err(error) = self.set_http_response_body(0, size, output.as_bytes()) {
+                hostcalls::log(LogLevel::Error, &format!("cc obfuscator replace failed: {error:?}")).ok();
+            } },
+            Err(error) => { hostcalls::log(LogLevel::Error, &format!("cc obfuscator failed: {error}")).ok(); },
+        }
         Action::Continue
     }
     fn on_log(&mut self) {
@@ -617,7 +668,7 @@ fn parse_resp(input: &[u8]) -> Result<(Resp, usize), String> {
             if length == -1 { return Ok((Resp::Null, pos)); }
             if !(0..=131_072).contains(&length) { return Err("RESP bulk too large".into()); }
             let end = pos + length as usize;
-            if input.get(end..end+2) != Some(b"\r\n") { return Err("short RESP bulk".into()); }
+            if input.get(end..end+2) != Some(&b"\r\n"[..]) { return Err("short RESP bulk".into()); }
             let value = std::str::from_utf8(&input[pos..end]).map_err(|error| error.to_string())?;
             Ok((Resp::Text(value.to_owned()), end+2))
         },
@@ -795,6 +846,19 @@ mod tests {
         assert!(page.contains("安全防护规则"));
         assert!(!page.contains("{{CLIENT_IP}}"));
         assert!(!blocked_page("<script>", std::time::UNIX_EPOCH).contains("<script>"));
+    }
+
+    #[test]
+    fn obfuscator_matches_rule_and_preserves_disabled_assets() {
+        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_obfuscator_items":[{"id":"obfuscator-1","limit_by_header":"x-protect","limit_keys":[{"key":"yes"}],"encrypt_css":false,"encrypt_js":false}]}"#).unwrap();
+        let rule = obfuscator_rule(&cfg, |_, _| Some("yes".into())).unwrap();
+        assert!(!rule.encrypt_css && !rule.encrypt_js);
+        assert!(obfuscator_rule(&cfg, |_, _| Some("no".into())).is_none());
+        let html = "<html><head><style>.demo { color: red; }</style><script>const number = 123;</script></head><body><p class=\"demo\">Hello</p></body></html>";
+        let output = obfuscate_html(html, false, false).unwrap();
+        assert!(output.contains(".demo { color: red; }"));
+        assert!(output.contains("const number = 123;"));
+        assert_ne!(output, html);
     }
 
     #[test]

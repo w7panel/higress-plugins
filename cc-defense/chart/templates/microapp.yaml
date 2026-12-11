@@ -32,6 +32,7 @@ spec:
             - {type: path, d: "M17.5 16v15"}
             - {type: path, d: "M23.5 16v15 M23.5 18 h4.5 a 4 4 0 0 1 0 8 h-4.5"}
         - {title: 黑白名单, do: "#/blocks", location: normal, is_default: 0}
+        - {title: 防抓取管理, do: "#/obfuscator", location: normal, is_default: 0}
         - {title: IP组管理, do: "#/ip-groups", location: normal, is_default: 0}
         - {title: 人机验证, do: "#/challenge", location: normal, is_default: 0}
         - {title: 系统配置, do: "#/system-config", location: normal, is_default: 0}
@@ -52,6 +53,7 @@ spec:
             - {type: path, d: "M17.5 16v15"}
             - {type: path, d: "M23.5 16v15 M23.5 18 h4.5 a 4 4 0 0 1 0 8 h-4.5"}
         - {title: 黑白名单, do: "#/blocks", location: normal, is_default: 0}
+        - {title: 防抓取管理, do: "#/obfuscator", location: normal, is_default: 0}
         - {title: IP组管理, do: "#/ip-groups", location: normal, is_default: 0}
         - {title: 防护日志, do: "#/logs", location: normal, is_default: 0}
   config-v2:

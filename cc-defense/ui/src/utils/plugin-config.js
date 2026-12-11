@@ -76,6 +76,7 @@ export function loadPluginState() {
 }
 
 export const ipGroups = () => pluginState.configScope === 'rule' ? [...pluginState.sharedIpGroups, ...(pluginState.config.ip_groups || [])] : pluginState.config.ip_groups || []
+export const clientIpSource = () => (pluginState.configScope === 'rule' ? pluginState.sharedConfig : pluginState.config).ip_source || 'from-header-x-forwarded-for'
 export const countEnabled = (...groups) => groups.reduce((total, items) => total + items.filter(item => item.enabled !== false).length, 0)
 
 let saveQueue = Promise.resolve()
@@ -109,8 +110,8 @@ export function persistPluginConfig(config, keys) {
     delete saved.error_status_codes
     delete saved.ip_source
   }
-  const hasRules = Boolean(saved.rule_by_ip_items?.length || saved.rule_by_service_items?.length || saved.rule_by_blacklist_items?.length)
-  const hadRules = Boolean(pluginState.config.rule_by_ip_items?.length || pluginState.config.rule_by_service_items?.length || pluginState.config.rule_by_blacklist_items?.length)
+  const hasRules = Boolean(saved.rule_by_ip_items?.length || saved.rule_by_service_items?.length || saved.rule_by_blacklist_items?.length || saved.rule_by_obfuscator_items?.length)
+  const hadRules = Boolean(pluginState.config.rule_by_ip_items?.length || pluginState.config.rule_by_service_items?.length || pluginState.config.rule_by_blacklist_items?.length || pluginState.config.rule_by_obfuscator_items?.length)
   const enabled = scope === 'rule' ? requestedEnabled || (hasRules && !hadRules && pluginState.config.local_disabled !== true) : requestedEnabled
   if (enabled) delete saved.local_disabled
   else saved.local_disabled = true

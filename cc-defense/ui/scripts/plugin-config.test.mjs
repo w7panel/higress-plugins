@@ -2,11 +2,21 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { clone, countEnabled, getPluginProps, ipGroups, loadPluginState, persistPluginConfig, pluginState } from '../src/utils/plugin-config.js'
+import { clientIpSource, clone, countEnabled, getPluginProps, ipGroups, loadPluginState, persistPluginConfig, pluginState } from '../src/utils/plugin-config.js'
 import { buildMatch, readMatch } from '../src/utils/service-match.mjs'
 
 test('enabled rule counts include legacy rules and exclude disabled rules', () => {
   assert.equal(countEnabled([{ enabled: true }, { enabled: false }], [{}]), 2)
+})
+
+test('client IP source follows the global setting for domain rules', () => {
+  pluginState.configScope = 'global'
+  pluginState.config = { ip_source: 'from-remote-addr' }
+  assert.equal(clientIpSource(), 'from-remote-addr')
+  pluginState.configScope = 'rule'
+  pluginState.config = { ip_source: 'from-header-x-forwarded-for' }
+  pluginState.sharedConfig = { ip_source: 'from-remote-addr' }
+  assert.equal(clientIpSource(), 'from-remote-addr')
 })
 
 test('concurrent section saves keep both changes in order', async () => {

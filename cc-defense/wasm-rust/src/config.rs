@@ -9,6 +9,7 @@ pub struct Config {
     #[serde(default)] pub rule_by_ip_items: Vec<IpRule>,
     #[serde(default)] pub rule_by_service_items: Vec<Rule>,
     #[serde(default, alias = "list_items")] pub rule_by_blacklist_items: Vec<ListRule>,
+    #[serde(default)] pub rule_by_obfuscator_items: Vec<ObfuscatorRule>,
     #[serde(default)] pub ip_groups: Vec<IpGroup>,
     #[serde(default)] pub protection_mode: ProtectionMode,
     #[serde(default)] pub local_disabled: bool,
@@ -179,6 +180,13 @@ pub struct ListRule {
 pub enum ListAction { Allow, Block, Challenge }
 
 #[derive(Clone, Debug, Deserialize)]
+pub struct ObfuscatorRule {
+    #[serde(flatten)] pub rule: Rule,
+    #[serde(default = "default_enabled")] pub encrypt_css: bool,
+    #[serde(default = "default_enabled")] pub encrypt_js: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 pub struct Challenge {
     #[serde(default)] pub level: ChallengeLevel,
     #[serde(default)] pub protocol: String,
@@ -216,7 +224,7 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
     let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let object = value.as_object_mut().ok_or("configuration must be an object")?;
     reject_old_fields(object)?;
-    let has_default_rules = ["rule_by_ip_items", "rule_by_service_items", "rule_by_blacklist_items", "list_items"].into_iter().any(|key| object.get(key)
+    let has_default_rules = ["rule_by_ip_items", "rule_by_service_items", "rule_by_blacklist_items", "rule_by_obfuscator_items", "list_items"].into_iter().any(|key| object.get(key)
             .is_some_and(|value| !value.as_array().is_some_and(|items| items.is_empty())));
     let Some(rules) = object.remove("_rules_") else {
         return Ok(Policies { default: if has_default_rules || (value.get("redis").is_some() && value.get("rule_name").is_some()) { Some(parse_value(value)?) } else { None }, routes: HashMap::new() });
@@ -292,6 +300,10 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
         }
     }
     for item in &cfg.rule_by_blacklist_items {
+        if item.rule.id.trim().is_empty() || !ids.insert(&item.rule.id) { return Err("duplicate or empty rule ID".into()); }
+        validate_rule(&item.rule)?;
+    }
+    for item in &cfg.rule_by_obfuscator_items {
         if item.rule.id.trim().is_empty() || !ids.insert(&item.rule.id) { return Err("duplicate or empty rule ID".into()); }
         validate_rule(&item.rule)?;
     }
@@ -510,6 +522,15 @@ mod tests {
         assert_eq!(route.ip_source, "from-remote-addr");
         assert!(route.rule_by_blacklist_items[0].rule.match_value("192.0.2.1", &route.ip_groups).is_some());
         assert!(route.rule_by_blacklist_items[1].rule.match_value("198.51.100.1", &route.ip_groups).is_some());
+    }
+    #[test]
+    fn obfuscator_rule_requires_valid_match() {
+        let valid = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_obfuscator_items":[{"id":"obfuscator-1","limit_by_header":"x-protect","limit_keys":[{"key":"yes"}]}]}"#;
+        let cfg = parse(valid).unwrap();
+        assert!(cfg.rule_by_obfuscator_items[0].encrypt_css);
+        assert!(cfg.rule_by_obfuscator_items[0].encrypt_js);
+        let invalid = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_obfuscator_items":[{"id":"obfuscator-1","limit_by_header":"x-protect","limit_keys":[{"key":""}]}]}"#;
+        assert!(parse(invalid).is_err());
     }
     #[test]
     fn enabled_route_can_have_zero_rules() {
