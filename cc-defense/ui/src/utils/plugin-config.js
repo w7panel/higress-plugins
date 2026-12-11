@@ -114,6 +114,7 @@ export function persistPluginConfig(config, keys) {
   }
   const hasRules = Boolean(saved.rule_by_ip_items?.length || saved.rule_by_service_items?.length || saved.rule_by_blacklist_items?.length || saved.rule_by_obfuscator_items?.length || saved.rule_by_spider_items?.length)
   const hadRules = Boolean(pluginState.config.rule_by_ip_items?.length || pluginState.config.rule_by_service_items?.length || pluginState.config.rule_by_blacklist_items?.length || pluginState.config.rule_by_obfuscator_items?.length || pluginState.config.rule_by_spider_items?.length)
+  if (scope === 'rule' && pluginState.followingGlobal && hasRules && !saved.protection_mode) saved.protection_mode = 'block'
   const enabled = scope === 'rule' ? requestedEnabled || (hasRules && !hadRules && pluginState.config.local_disabled !== true) : requestedEnabled
   if (enabled) delete saved.local_disabled
   else saved.local_disabled = true

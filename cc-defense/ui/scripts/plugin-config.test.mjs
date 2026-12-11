@@ -116,6 +116,41 @@ test('first domain rule activates the domain policy', async () => {
   assert.equal(enabled, true)
 })
 
+test('first rule from following global saves an explicit block mode for every rule entry', async () => {
+  for (const key of ['rule_by_blacklist_items', 'rule_by_spider_items', 'rule_by_obfuscator_items', 'rule_by_ip_items', 'rule_by_service_items']) {
+    let saved
+    globalThis.window = { $wujie: { props: {
+      configScope: 'rule', pluginEnabled: false, globalPluginEnabled: true,
+      globalPluginConfig: { protection_mode: 'observe' },
+      savePluginConfig: async (config, enabled) => { saved = { config, configDisable: enabled !== true } },
+    } } }
+    loadPluginState()
+    await persistPluginConfig({ [key]: [{ id: 'rule-1' }] }, [key])
+    assert.equal(saved.configDisable, false, key)
+    assert.equal(saved.config.local_disabled, undefined, key)
+    assert.equal(saved.config.protection_mode, 'block', key)
+    assert.equal(saved.config[key][0].id, 'rule-1', key)
+    assert.equal(pluginState.followingGlobal, false, key)
+    window.$wujie.props.pluginEnabled = true
+    window.$wujie.props.pluginConfig = saved.config
+    loadPluginState()
+    assert.equal(pluginState.config.protection_mode, 'block', key)
+    assert.equal(pluginState.followingGlobal, false, key)
+  }
+})
+
+test('adding a rule preserves an existing custom observe mode', async () => {
+  let saved
+  globalThis.window = { $wujie: { props: {
+    configScope: 'rule', pluginEnabled: true,
+    pluginConfig: { rule_name: 'local', protection_mode: 'observe' },
+    savePluginConfig: async config => { saved = config },
+  } } }
+  loadPluginState()
+  await persistPluginConfig({ rule_by_blacklist_items: [{ id: 'rule-1' }] }, ['rule_by_blacklist_items'])
+  assert.equal(saved.protection_mode, 'observe')
+})
+
 test('empty local domain keeps its selected switch state', async () => {
   const saves = []
   globalThis.window = { $wujie: { props: { savePluginConfig: async (config, enabled) => { saves.push({ config, enabled }) } } } }
