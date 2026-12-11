@@ -16,11 +16,11 @@
         <a-form-item label="匹配类型"><a-input model-value="请求 Header · User-Agent" disabled /></a-form-item>
         <a-form-item label="匹配值"><div class="inline"><a-select popup-container=".arco-modal" v-model="draft.mode"><a-option value="exact">精准匹配</a-option><a-option value="prefix">前缀匹配</a-option><a-option value="regex">正则匹配</a-option></a-select><a-input v-model="draft.value" placeholder="User-Agent 匹配值" /></div></a-form-item>
         <a-form-item label="执行动作"><a-select popup-container=".arco-modal" :model-value="draft.action === 'challenge' ? undefined : draft.action" :placeholder="draft.action === 'challenge' ? '旧配置：人机验证，选择新动作以修改' : '选择动作'" @change="draft.action = $event"><a-option value="allow">放行</a-option><a-option value="block">禁止访问</a-option></a-select></a-form-item>
-        <a-form-item><template #label><span class="switch-row">IP 组增强验证 <a-switch v-model="draft.ip_group_enabled" size="small" type="round" /></span></template></a-form-item>
-        <a-form-item v-if="draft.ip_group_enabled" label="IP 组"><a-select popup-container=".arco-modal" v-model="draft.ip_group_id" placeholder="选择已有非空 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select></a-form-item>
-        <a-form-item><template #label><span class="switch-row">可信 IP 采集 <a-switch v-model="draft.trusted_ip_collection" size="small" type="round" /></span></template></a-form-item>
-        <a-form-item v-if="draft.trusted_ip_collection && !draft.ip_group_enabled" label="IP 组"><a-select popup-container=".arco-modal" v-model="draft.ip_group_id" placeholder="选择已有非空 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select></a-form-item>
-        <template v-if="draft.trusted_ip_collection"><a-form-item label="验证方式"><a-select popup-container=".arco-modal" v-model="draft.verification"><a-option value="ptr">PTR 单向验证</a-option><a-option value="fcrdns">FCrDNS 双向验证</a-option></a-select></a-form-item>
+        <div class="switch-row">IP 组增强验证 <a-switch v-model="draft.ip_group_enabled" size="small" type="round" /></div>
+        <a-form-item v-if="draft.ip_group_enabled"><a-select popup-container=".arco-modal" v-model="draft.ip_group_id" placeholder="选择已有非空 IP 组" aria-label="IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select></a-form-item>
+        <div class="switch-row">可信 IP 采集 <a-switch v-model="draft.trusted_ip_collection" size="small" type="round" /></div>
+        <a-form-item v-if="draft.trusted_ip_collection && !draft.ip_group_enabled"><a-select popup-container=".arco-modal" v-model="draft.ip_group_id" placeholder="选择已有非空 IP 组" aria-label="IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select></a-form-item>
+        <template v-if="draft.trusted_ip_collection"><a-form-item><a-select popup-container=".arco-modal" v-model="draft.verification" aria-label="验证方式"><a-option value="ptr">PTR 单向验证</a-option><a-option value="fcrdns">FCrDNS 双向验证</a-option></a-select></a-form-item>
           <a-form-item label="域名后缀匹配"><a-textarea v-model="draft.suffixText" placeholder="每行一个，例如 .googlebot.com" :auto-size="{ minRows: 2, maxRows: 6 }" /></a-form-item></template>
         <div class="actions"><a-button @click="draft = null">取消</a-button><a-button type="primary" @click="confirm">确定</a-button></div>
       </a-form>
@@ -110,4 +110,4 @@ export default {
 }
 </script>
 
-<style scoped>.page{padding:0}.heading{margin-bottom:16px}.inline{display:grid;grid-template-columns:1fr 2fr;gap:12px;width:100%}.inline>*{width:100%;min-width:0}.switch-row{display:inline-flex;align-items:center;gap:10px}.actions{display:flex;justify-content:flex-end;gap:12px}.tip{margin-bottom:20px}.rule-id{color:#86909c;font-size:12px}</style>
+<style scoped>.page{padding:0}.heading{margin-bottom:16px}.inline{display:grid;grid-template-columns:1fr 2fr;gap:12px;width:100%}.inline>*{width:100%;min-width:0}.switch-row{display:flex;align-items:center;gap:10px;margin-bottom:12px}.actions{display:flex;justify-content:flex-end;gap:12px}.tip{margin-bottom:20px}.rule-id{color:#86909c;font-size:12px}</style>
