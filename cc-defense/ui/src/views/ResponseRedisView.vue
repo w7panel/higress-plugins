@@ -65,6 +65,22 @@
         </a-form-item>
       </a-form>
     </div>
+    <div class="settings-section">
+      <h2>系统配置 · 页面混淆 <code class="config-key">ssukka</code></h2>
+      <a-form :model="form" layout="vertical" class="settings-form">
+        <fieldset v-for="group in ssukkaGroups" :key="group.label" class="ssukka-group">
+          <legend>{{ group.label }}</legend>
+          <div class="form-grid ssukka-options">
+            <div v-for="[key, label, , description] in group.options" :key="key">
+              <a-checkbox v-model="form.ssukka[key]" :aria-describedby="'ssukka-' + key">
+                {{ label }} <code class="config-key">{{ key }}</code>
+              </a-checkbox>
+              <p :id="'ssukka-' + key" class="config-description">{{ description }}</p>
+            </div>
+          </div>
+        </fieldset>
+      </a-form>
+    </div>
     </template>
 
     <div v-if="pluginState.configScope === 'global'" class="page-actions">
@@ -77,18 +93,44 @@
 import { clone, getPluginProps, persistPluginConfig, pluginState } from '@/utils/plugin-config'
 import { DOH_CLUSTER, DOH_HOSTS, saveDohBridge } from '@/utils/doh.mjs'
 
+const ssukkaGroups = [
+  { label: 'HTML', options: [
+    ['structural', '结构混淆', false, '把部分可见文本放入编码后的数据属性，由浏览器运行脚本恢复。'],
+    ['remove_comments', '移除注释', true, '删除 HTML 注释。'],
+    ['collapse_whitespace', '合并空白字符', true, '压缩普通 HTML 文本中的连续空格和换行。'],
+    ['encode_text_entities', '编码文本实体', true, '将正文字符转成 HTML 实体。页面显示 &amp; 或 &#数字; 原文时，可关闭此项。'],
+    ['encode_attr_entities', '编码属性实体', true, '将 HTML 属性值中的字符转成实体。'],
+    ['shuffle_attributes', '打乱属性顺序', true, '随机调整同一标签内各属性的排列顺序。'],
+    ['randomize_tag_case', '随机化标签大小写', true, '随机调整 HTML 标签名中各字母的大小写。'],
+    ['rename_classes', '重命名 class', false, '替换 class 名及内嵌引用。需同时开启域名规则的内嵌 CSS 和 JS，可能影响外链资源。'],
+    ['rename_ids', '重命名 ID', false, '替换元素 ID 及内嵌引用。需同时开启域名规则的内嵌 CSS 和 JS，可能影响外链资源。'],
+  ] },
+  { label: '内嵌 CSS', options: [
+    ['minify_css', '压缩 CSS', true, '域名规则开启内嵌 CSS 时，压缩页面内的样式。'],
+    ['unicode_escape_selectors', 'Unicode 转义选择器', true, '域名规则开启内嵌 CSS 时，将选择器字符写成 Unicode 转义。'],
+  ] },
+  { label: '内嵌 JS', options: [
+    ['minify_js', '压缩 JS', true, '域名规则开启内嵌 JS 时，由 Oxc 解析并压缩脚本，保留语句边界。'],
+    ['encode_js_strings', '转义 JS 字符串', true, '域名规则开启内嵌 JS 时，将字符串字面量中的字符写成转义形式。'],
+    ['js_ast', 'ssukka AST 模式', true, '控制 ssukka 的语法树开关，在使用需要语法树的变换时生效。Oxc 压缩由「压缩 JS」单独控制。'],
+  ] },
+]
+
 export default {
   data() {
     const config = clone(pluginState.config)
     return {
       saving: false,
       dohHosts: DOH_HOSTS,
+      ssukkaGroups,
       pluginState,
       form: {
         failure_mode: config.failure_mode || 'fail_open',
         error_status_codes: (config.error_status_codes || [403, 404]).map(String),
         ip_source: config.ip_source || 'from-header-x-forwarded-for',
         doh_authority: config.doh_authority || '',
+        ssukka: Object.fromEntries(ssukkaGroups.flatMap(group => group.options)
+          .map(([key, , defaultValue]) => [key, config.ssukka?.[key] ?? defaultValue])),
         redis: {
           service_name: config?.redis?.service_name || '',
           service_port: Number(config?.redis?.service_port || 6379),
@@ -128,6 +170,7 @@ export default {
         ip_source: this.form.ip_source,
         doh_cluster: host ? DOH_CLUSTER : '',
         doh_authority: host,
+        ssukka: { ...clone(pluginState.config.ssukka), ...this.form.ssukka },
         redis: {
           ...clone(pluginState.config.redis),
           service_name: this.form.redis.service_name,
@@ -150,7 +193,7 @@ export default {
         const config = this.buildConfig()
         if (config.doh_authority) await saveDohBridge(getPluginProps(), config.doh_authority)
         try {
-          await persistPluginConfig(config, ['redis', 'failure_mode', 'error_status_codes', 'ip_source', 'doh_cluster', 'doh_authority'])
+          await persistPluginConfig(config, ['redis', 'failure_mode', 'error_status_codes', 'ip_source', 'doh_cluster', 'doh_authority', 'ssukka'])
         } catch (error) {
           if (!config.doh_authority) throw error
           throw new Error(`DoH 上游已同步，插件配置保存失败，请重试（${error?.message || '未知错误'}）`)
@@ -208,6 +251,37 @@ export default {
 
 .doh-tip {
   margin-bottom: 16px;
+}
+
+.ssukka-group {
+  min-width: 0;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+}
+
+.ssukka-group legend {
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+
+.ssukka-options {
+  row-gap: 8px;
+}
+
+.config-key {
+  margin-inline-start: 6px;
+  color: #4e5969;
+  font-size: 12px;
+  font-weight: normal;
+  overflow-wrap: anywhere;
+}
+
+.config-description {
+  margin: 2px 0 0 22px;
+  color: #4e5969;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .page-actions {

@@ -346,13 +346,25 @@ fn obfuscator_rule(cfg: &Config, value_for: impl Fn(&str, &str) -> Option<String
     })
 }
 
-fn obfuscate_html(html: &str, css: bool, js: bool) -> Result<String, String> {
+fn obfuscate_html(html: &str, css: bool, js: bool, options: &config::SsukkaSettings) -> Result<String, String> {
     let obfuscator = ssukka_core::Obfuscator::builder()
-        .rename_classes(false).rename_ids(false).minify_css(css).unicode_escape_selectors(css)
-        .minify_js(false).encode_js_strings(js).js_ast(js)
+        .structural_obfuscation(options.structural)
+        .remove_comments(options.remove_comments)
+        .collapse_whitespace(options.collapse_whitespace)
+        .encode_text_entities(options.encode_text_entities)
+        .encode_attr_entities(options.encode_attr_entities)
+        .shuffle_attributes(options.shuffle_attributes)
+        .randomize_tag_case(options.randomize_tag_case)
+        .rename_classes(css && js && options.rename_classes)
+        .rename_ids(css && js && options.rename_ids)
+        .minify_css(css && options.minify_css)
+        .unicode_escape_selectors(css && options.unicode_escape_selectors)
+        .minify_js(false)
+        .encode_js_strings(js && options.encode_js_strings)
+        .js_ast(js && options.js_ast)
         .build();
     // The ssukka token minifier discards newlines needed for automatic semicolon insertion.
-    if js {
+    if js && options.minify_js {
         let html = minify_inline_js(html)?;
         return obfuscator.obfuscate(&html).map_err(|error| error.to_string());
     }
@@ -600,12 +612,12 @@ impl HttpContext for Stream {
         Action::Continue
     }
     fn on_http_response_body(&mut self, size: usize, end_of_stream: bool) -> Action {
-        let Some((css, js)) = self.obfuscator else { return Action::Continue };
+        let (Some((css, js)), Some(config)) = (self.obfuscator, self.config.as_ref()) else { return Action::Continue };
         if !end_of_stream { return Action::Pause; }
         self.obfuscator = None;
         let Some(body) = self.get_http_response_body(0, size).ok().flatten() else { return Action::Continue };
         let Ok(html) = std::str::from_utf8(&body) else { return Action::Continue };
-        match obfuscate_html(html, css, js) {
+        match obfuscate_html(html, css, js, &config.ssukka) {
             Ok(output) => {
                 if let Err(error) = self.set_http_response_body(0, size, output.as_bytes()) {
                     hostcalls::log(LogLevel::Error, &format!("cc obfuscator replace failed: {error:?}")).ok();
@@ -1069,13 +1081,26 @@ mod tests {
         assert!(!rule.encrypt_css && !rule.encrypt_js);
         assert!(obfuscator_rule(&cfg, |_, _| Some("no".into())).is_none());
         let html = "<html><head><style>.demo { color: red; }</style><script>const marker = 'inline-js-marker';</script></head><body><p class=\"demo\">Hello</p></body></html>";
-        let output = obfuscate_html(html, false, false).unwrap();
+        let output = obfuscate_html(html, false, false, &cfg.ssukka).unwrap();
         assert!(output.contains(".demo { color: red; }"));
         assert!(output.contains("const marker = 'inline-js-marker';"));
         assert_ne!(output, html);
-        let enabled = obfuscate_html(html, false, true).unwrap();
+        let enabled = obfuscate_html(html, false, true, &cfg.ssukka).unwrap();
         assert!(enabled.contains("const marker"));
         assert!(!enabled.contains("inline-js-marker"));
+    }
+
+    #[test]
+    fn obfuscator_applies_system_text_and_script_options() {
+        let options = config::SsukkaSettings {
+            structural: true, encode_text_entities: false, minify_js: false, ..Default::default()
+        };
+        let html = "<html><body><p>Visible text</p><select><option>&#20013;&#25991;</option></select><script>var flag = false\nflag = true</script></body></html>";
+        let output = obfuscate_html(html, true, true, &options).unwrap();
+        assert!(!output.contains("Visible text"));
+        assert!(output.contains("new TextDecoder().decode(a)"));
+        assert!(output.contains("&#20013;&#25991;"));
+        assert!(output.contains("false\nflag = true"));
     }
 
     #[test]

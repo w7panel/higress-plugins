@@ -111,6 +111,7 @@ export function persistPluginConfig(config, keys) {
     delete saved.ip_source
     delete saved.doh_cluster
     delete saved.doh_authority
+    delete saved.ssukka
   }
   const hasRules = Boolean(saved.rule_by_ip_items?.length || saved.rule_by_service_items?.length || saved.rule_by_blacklist_items?.length || saved.rule_by_obfuscator_items?.length || saved.rule_by_spider_items?.length)
   const hadRules = Boolean(pluginState.config.rule_by_ip_items?.length || pluginState.config.rule_by_service_items?.length || pluginState.config.rule_by_blacklist_items?.length || pluginState.config.rule_by_obfuscator_items?.length || pluginState.config.rule_by_spider_items?.length)

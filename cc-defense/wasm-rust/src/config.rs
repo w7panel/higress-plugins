@@ -20,6 +20,47 @@ pub struct Config {
     #[serde(default)] pub challenge: Challenge,
     #[serde(default)] pub doh_cluster: String,
     #[serde(default)] pub doh_authority: String,
+    #[serde(default)] pub ssukka: SsukkaSettings,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct SsukkaSettings {
+    pub structural: bool,
+    pub remove_comments: bool,
+    pub collapse_whitespace: bool,
+    pub encode_text_entities: bool,
+    pub encode_attr_entities: bool,
+    pub shuffle_attributes: bool,
+    pub randomize_tag_case: bool,
+    pub rename_classes: bool,
+    pub rename_ids: bool,
+    pub minify_css: bool,
+    pub unicode_escape_selectors: bool,
+    pub minify_js: bool,
+    pub encode_js_strings: bool,
+    pub js_ast: bool,
+}
+
+impl Default for SsukkaSettings {
+    fn default() -> Self {
+        Self {
+            structural: false,
+            remove_comments: true,
+            collapse_whitespace: true,
+            encode_text_entities: true,
+            encode_attr_entities: true,
+            shuffle_attributes: true,
+            randomize_tag_case: true,
+            rename_classes: false,
+            rename_ids: false,
+            minify_css: true,
+            unicode_escape_selectors: true,
+            minify_js: true,
+            encode_js_strings: true,
+            js_ast: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -272,7 +313,7 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
         return Ok(Policies { default: if has_default_rules || (value.get("redis").is_some() && value.get("rule_name").is_some()) { Some(parse_value(value)?) } else { None }, routes: HashMap::new() });
     };
     if object.get("redis").is_none() { return Err("global redis is required for route rules".into()); }
-    let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes", "ip_source", "doh_cluster", "doh_authority"]
+    let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes", "ip_source", "doh_cluster", "doh_authority", "ssukka"]
         .into_iter().filter_map(|key| object.get(key).cloned().map(|value| (key, value))).collect();
     let global_groups = object.get("ip_groups").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
     let default = if has_default_rules || (value.get("redis").is_some() && value.get("rule_name").is_some()) { Some(parse_value(value)?) } else { None };
@@ -283,6 +324,7 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
         let names = item.remove("_match_route_").ok_or("_match_route_ must be an array")?;
         item.remove("ip_source");
         item.remove("error_status_codes");
+        item.remove("ssukka");
         for (key, value) in &shared { item.insert((*key).to_owned(), value.clone()); }
         let mut groups = global_groups.clone();
         groups.extend(item.remove("ip_groups").and_then(|value| value.as_array().cloned()).unwrap_or_default());
@@ -604,8 +646,30 @@ mod tests {
         let cfg = parse(valid).unwrap();
         assert!(cfg.rule_by_obfuscator_items[0].encrypt_css);
         assert!(cfg.rule_by_obfuscator_items[0].encrypt_js);
+        assert!(!cfg.ssukka.structural);
+        assert!(cfg.ssukka.minify_js);
         let invalid = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_obfuscator_items":[{"id":"obfuscator-1","limit_by_header":"x-protect","limit_keys":[{"key":""}]}]}"#;
         assert!(parse(invalid).is_err());
+    }
+    #[test]
+    fn routes_use_system_ssukka_settings() {
+        let policies = parse_policies(br#"{
+            "rule_name": "cc",
+            "redis": {"service_name":"redis"},
+            "ssukka": {"structural":true,"encode_text_entities":false},
+            "_rules_": [{
+                "_match_route_":["default/app"],
+                "rule_name":"app",
+                "ssukka":{"structural":false,"encode_text_entities":true}
+            }]
+        }"#).unwrap();
+        let global = policies.default.unwrap();
+        let route = &policies.routes["default/app"];
+        for settings in [&global.ssukka, &route.ssukka] {
+            assert!(settings.structural);
+            assert!(!settings.encode_text_entities);
+            assert!(settings.minify_js);
+        }
     }
     #[test]
     fn enabled_route_can_have_zero_rules() {
