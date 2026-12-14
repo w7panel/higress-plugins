@@ -22,4 +22,6 @@ wasmi = "0.51.5"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 base64 = "0.22"
 time = { version = "0.3.55", features = ["formatting", "macros"] }
+lol_html = "3.0.3"
+oxc = { version = "0.138.0", features = ["codegen"] }
 ssukka_core = { git = "https://gh-proxy.org/https://github.com/miniex/ssukka.git", rev = "4b9e0f5af831a297a9a7ec5ec4c670b0f074f84c" }

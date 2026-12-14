@@ -347,11 +347,48 @@ fn obfuscator_rule(cfg: &Config, value_for: impl Fn(&str, &str) -> Option<String
 }
 
 fn obfuscate_html(html: &str, css: bool, js: bool) -> Result<String, String> {
-    // Keep selectors used by external assets and preserve automatic semicolon insertion.
-    ssukka_core::Obfuscator::builder()
+    let obfuscator = ssukka_core::Obfuscator::builder()
         .rename_classes(false).rename_ids(false).minify_css(css).unicode_escape_selectors(css)
         .minify_js(false).encode_js_strings(js).js_ast(js)
-        .build().obfuscate(html).map_err(|error| error.to_string())
+        .build();
+    // The ssukka token minifier discards newlines needed for automatic semicolon insertion.
+    if js {
+        let html = minify_inline_js(html)?;
+        return obfuscator.obfuscate(&html).map_err(|error| error.to_string());
+    }
+    obfuscator.obfuscate(html).map_err(|error| error.to_string())
+}
+
+fn minify_inline_js(html: &str) -> Result<String, String> {
+    use lol_html::{RewriteStrSettings, html_content::ContentType, rewrite_str, text};
+    use oxc::{allocator::Allocator, codegen::{Codegen, CodegenOptions}, parser::Parser, span::SourceType};
+
+    let mut script = String::new();
+    let settings = RewriteStrSettings::new().append_element_content_handler(text!(
+        "script:not([src]):not([type]), script:not([src])[type=''], script:not([src])[type='module' i], script:not([src])[type*='javascript' i], script:not([src])[type*='ecmascript' i]",
+        |chunk| {
+            script.push_str(chunk.as_str());
+            if chunk.last_in_text_node() {
+                let allocator = Allocator::default();
+                let minified = [SourceType::cjs(), SourceType::mjs()].into_iter().find_map(|source_type| {
+                    let parsed = Parser::new(&allocator, &script, source_type).parse();
+                    if parsed.panicked || !parsed.diagnostics.is_empty() {
+                        return None;
+                    }
+                    let code = Codegen::new().with_options(CodegenOptions {
+                        minify: true, ..CodegenOptions::default()
+                    }).build(&parsed.program).code;
+                    (!code.to_ascii_lowercase().contains("</script")).then_some(code)
+                });
+                chunk.replace(minified.as_deref().unwrap_or(&script), ContentType::Html);
+                script.clear();
+            } else {
+                chunk.remove();
+            }
+            Ok(())
+        }
+    ));
+    rewrite_str(html, settings).map_err(|error| error.to_string())
 }
 
 fn ip_rule_key(item: &config::IpRule, ip: &str) -> String {
@@ -541,7 +578,9 @@ impl HttpContext for Stream {
             let charset_ok = content_parts.all(|part| part.split_once('=').is_none_or(|(key, value)|
                 key.trim() != "charset" || value.trim().trim_matches('"') == "utf-8"));
             let cache_control = self.get_http_response_header("cache-control").ok().flatten().unwrap_or_default().to_ascii_lowercase();
-            if status.as_deref() != Some("200") || !html || !charset_ok ||
+            let has_content_length = self.get_http_response_header("content-length").ok().flatten()
+                .is_some_and(|length| length.parse::<u64>().is_ok());
+            if status.as_deref() != Some("200") || !html || !charset_ok || !has_content_length ||
                 self.get_http_response_header("content-encoding").ok().flatten().is_some_and(|value| !value.eq_ignore_ascii_case("identity")) ||
                 cache_control.contains("no-transform") {
                 self.obfuscator = None;

@@ -122,7 +122,7 @@ def main():
             assert headers.get("cache-control") == "no-store", headers
             assert body != HTML and b"PAGE_PROTECTION_GZIP_TEST" not in body, body[:200]
             assert b'id="loginform"' in body and b'class="demo"' in body, body[:200]
-            assert b"falseAJAX" not in body, body[:200]
+            assert b"ConsoleEnterExecutes=false;AJAX.scriptHandler.add(" in body, body[:200]
             print("gzip client: unmatched response remains gzip; matched HTML is obfuscated")
 
             for path in ("/", "/small-chunked", "/large-fixed", "/large-chunked"):
@@ -132,8 +132,11 @@ def main():
                     f"http://127.0.0.1:{port}{path}",
                 ])
                 original = LARGE_HTML if path.startswith("/large") else HTML
-                assert body and body != original and b"PAGE_PROTECTION_GZIP_TEST" not in body, (path, len(body))
-            print("HTTP/2: small and large HTML are obfuscated for both fixed-length and chunked responses")
+                if path.endswith("-chunked"):
+                    assert body == original, (path, len(body), len(original))
+                else:
+                    assert body and body != original and b"PAGE_PROTECTION_GZIP_TEST" not in body, (path, len(body))
+            print("HTTP/2: fixed-length HTML is obfuscated; chunked HTML passes through")
     finally:
         subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         backend.shutdown()
