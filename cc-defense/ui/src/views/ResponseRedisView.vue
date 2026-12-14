@@ -45,10 +45,24 @@
       </a-form>
     </div>
     <div class="settings-section">
-      <h2>系统配置 · 可信 IP 采集</h2>
+      <h2>系统配置 · 公共 DNS 服务</h2>
+      <a-alert type="info" class="doh-tip">未配置DoH服务时，可信IP采集功能无法使用。</a-alert>
       <a-form layout="vertical" class="settings-form">
-        <a-form-item label="DoH 上游 Cluster"><a-input v-model="form.doh_cluster" placeholder="例如 outbound|443||dns.google" /></a-form-item>
-        <a-form-item label="DoH Host"><a-input v-model="form.doh_authority" placeholder="例如 dns.google" /></a-form-item>
+        <a-form-item label="DoH 服务">
+          <a-auto-complete
+            v-model="form.doh_authority"
+            :data="dohHosts"
+            :filter-option="false"
+            :disabled="saving"
+            popup-container="#app"
+            class="full-control"
+            aria-label="DoH 服务"
+            placeholder="选择或输入 Host"
+            :spellcheck="false"
+          >
+            <template #prepend>https://</template>
+          </a-auto-complete>
+        </a-form-item>
       </a-form>
     </div>
     </template>
@@ -60,19 +74,20 @@
 </template>
 
 <script>
-import { clone, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { clone, getPluginProps, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { DOH_CLUSTER, DOH_HOSTS, saveDohBridge } from '@/utils/doh.mjs'
 
 export default {
   data() {
     const config = clone(pluginState.config)
     return {
       saving: false,
+      dohHosts: DOH_HOSTS,
       pluginState,
       form: {
         failure_mode: config.failure_mode || 'fail_open',
         error_status_codes: (config.error_status_codes || [403, 404]).map(String),
         ip_source: config.ip_source || 'from-header-x-forwarded-for',
-        doh_cluster: config.doh_cluster || '',
         doh_authority: config.doh_authority || '',
         redis: {
           service_name: config?.redis?.service_name || '',
@@ -96,33 +111,51 @@ export default {
         this.$message.error('请选择或输入 100–599 的状态码')
         return false
       }
+      const host = this.form.doh_authority.trim()
+      if ((host || pluginState.config.doh_authority) &&
+          (host.length > 253 || !host.split('.').every(label => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label)))) {
+        this.$message.error('请输入有效的 DoH Host')
+        return false
+      }
       return true
     },
     buildConfig() {
+      const host = this.form.doh_authority.trim().toLowerCase()
       const config = {
         ...clone(pluginState.config),
         failure_mode: this.form.failure_mode,
         error_status_codes: [...new Set(this.form.error_status_codes.map(Number))],
         ip_source: this.form.ip_source,
-        doh_cluster: this.form.doh_cluster.trim(),
-        doh_authority: this.form.doh_authority.trim(),
+        doh_cluster: host ? DOH_CLUSTER : '',
+        doh_authority: host,
         redis: {
+          ...clone(pluginState.config.redis),
           service_name: this.form.redis.service_name,
           service_port: Number(this.form.redis.service_port || 6379),
           timeout: Number(this.form.redis.timeout || 1000),
           database: Number(this.form.redis.database || 0),
         },
       }
-      if (this.form.redis.username) config.redis.username = this.form.redis.username
-      if (this.form.redis.password) config.redis.password = this.form.redis.password
+      for (const key of ['username', 'password']) {
+        if (this.form.redis[key]) config.redis[key] = this.form.redis[key]
+        else delete config.redis[key]
+      }
       return config
     },
     async submit() {
-      if (pluginState.configScope !== 'global') return
+      if (pluginState.configScope !== 'global' || this.saving) return
       if (!this.validate()) return
       this.saving = true
       try {
-        await persistPluginConfig(this.buildConfig(), ['redis', 'failure_mode', 'error_status_codes', 'ip_source', 'doh_cluster', 'doh_authority'])
+        const config = this.buildConfig()
+        if (config.doh_authority) await saveDohBridge(getPluginProps(), config.doh_authority)
+        try {
+          await persistPluginConfig(config, ['redis', 'failure_mode', 'error_status_codes', 'ip_source', 'doh_cluster', 'doh_authority'])
+        } catch (error) {
+          if (!config.doh_authority) throw error
+          throw new Error(`DoH 上游已同步，插件配置保存失败，请重试（${error?.message || '未知错误'}）`)
+        }
+        this.form.doh_authority = config.doh_authority
         this.$message.success('配置已保存')
       } catch (error) {
         this.$message.error(error?.message || '配置保存失败')
@@ -171,6 +204,10 @@ export default {
 
 .full-control {
   width: 100%;
+}
+
+.doh-tip {
+  margin-bottom: 16px;
 }
 
 .page-actions {

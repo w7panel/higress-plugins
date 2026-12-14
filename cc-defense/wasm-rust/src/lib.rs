@@ -27,13 +27,8 @@ impl Context for Root {
     fn on_http_call_response(&mut self, token_id: u32, _: usize, size: usize, _: usize) {
         let Some(mut pending) = self.dns_calls.remove(&token_id) else { return };
         if size > 65_536 || self.get_http_call_response_header(":status").ok().flatten().as_deref() != Some("200") { retry_forward(pending); return; }
-        let reply = self.get_http_call_response_body(0, size).ok().flatten().and_then(|body| {
-            if pending.uses_wire_doh() {
-                spider_dns::wire_reply(&body, &pending.name, pending.record_type().0)
-            } else {
-                serde_json::from_slice(&body).ok()
-            }
-        });
+        let reply = self.get_http_call_response_body(0, size).ok().flatten()
+            .and_then(|body| spider_dns::wire_reply(&body, &pending.name, pending.record_type()));
         let Some(reply) = reply else { retry_forward(pending); return };
         match pending.stage {
             DnsStage::Ptr => {
@@ -123,16 +118,12 @@ struct DnsPending { config: Rc<Config>, ip: std::net::IpAddr, name: String, grou
 enum DnsStage { Ptr, Forward }
 
 impl DnsPending {
-    fn record_type(&self) -> (u16, &'static str) {
+    fn record_type(&self) -> u16 {
         match self.stage {
-            DnsStage::Ptr => (12, "PTR"),
-            DnsStage::Forward if self.ip.is_ipv4() => (1, "A"),
-            DnsStage::Forward => (28, "AAAA"),
+            DnsStage::Ptr => 12,
+            DnsStage::Forward if self.ip.is_ipv4() => 1,
+            DnsStage::Forward => 28,
         }
-    }
-
-    fn uses_wire_doh(&self) -> bool {
-        self.config.doh_authority.eq_ignore_ascii_case("doh.pub")
     }
 }
 impl Context for Stream {}
@@ -156,17 +147,11 @@ impl Root {
             queue.drain(..count).collect::<Vec<_>>()
         });
         for pending in tasks {
-            let (code, label) = pending.record_type();
-            let (path, accept) = if pending.uses_wire_doh() {
-                let Some(path) = spider_dns::wire_path(&pending.name, code) else {
-                    retry_forward(pending);
-                    continue;
-                };
-                (path, "application/dns-message")
-            } else {
-                (doh_path(&pending.name, label), "application/dns-json")
+            let Some(path) = spider_dns::wire_path(&pending.name, pending.record_type()) else {
+                retry_forward(pending);
+                continue;
             };
-            match self.dispatch_http_call(&pending.config.doh_cluster, vec![(":method", "GET"), (":path", &path), (":authority", &pending.config.doh_authority), ("accept", accept)], None, vec![], Duration::from_millis(1500)) {
+            match self.dispatch_http_call(&pending.config.doh_cluster, vec![(":method", "GET"), (":path", &path), (":authority", &pending.config.doh_authority), ("accept", "application/dns-message")], None, vec![], Duration::from_millis(1500)) {
                 Ok(call) => { self.dns_calls.insert(call, pending); },
                 Err(code) => { hostcalls::log(LogLevel::Warn, &format!("cc spider DNS dispatch failed: {code:?}")).ok(); },
             }
@@ -392,10 +377,6 @@ fn spider_matches(cfg: &Config, agent: &str, ip: &str) -> (Vec<Match>, Vec<(Stri
 
 fn spider_group_key(group_id: &str) -> String {
     format!("cc:spider-group:{{{}}}", hex::encode(Sha256::digest(group_id.as_bytes())))
-}
-
-fn doh_path(name: &str, record_type: &str) -> String {
-    format!("/resolve?{}", url::form_urlencoded::Serializer::new(String::new()).append_pair("name", name).append_pair("type", record_type).finish())
 }
 
 impl HttpContext for Stream {

@@ -18,10 +18,14 @@
         <a-form-item label="执行动作"><a-select popup-container=".arco-modal" :model-value="draft.action === 'challenge' ? undefined : draft.action" :placeholder="draft.action === 'challenge' ? '旧配置：人机验证，选择新动作以修改' : '选择动作'" @change="draft.action = $event"><a-option value="allow">放行</a-option><a-option value="block">禁止访问</a-option></a-select></a-form-item>
         <div class="switch-row">IP 组增强验证 <a-switch v-model="draft.match_group_enabled" size="small" type="round" /></div>
         <a-form-item v-if="draft.match_group_enabled"><a-select popup-container=".arco-modal" v-model="draft.match_group_id" placeholder="选择已有非空 IP 组" aria-label="匹配 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select></a-form-item>
-        <div class="switch-row">可信 IP 采集 <a-switch v-model="draft.collection_enabled" size="small" type="round" /></div>
-        <a-form-item v-if="draft.collection_enabled"><a-select popup-container=".arco-modal" v-model="draft.collection_group_id" placeholder="选择已有非空 IP 组" aria-label="采集 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select></a-form-item>
-        <template v-if="draft.collection_enabled"><a-form-item><a-select popup-container=".arco-modal" v-model="draft.verification" aria-label="验证方式"><a-option value="ptr">PTR 单向验证</a-option><a-option value="fcrdns">FCrDNS 双向验证</a-option></a-select></a-form-item>
-          <a-form-item label="域名后缀匹配"><a-textarea v-model="draft.suffixText" placeholder="每行一个，例如 .googlebot.com" :auto-size="{ minRows: 2, maxRows: 6 }" /></a-form-item></template>
+        <template v-if="dohConfigured">
+          <div class="switch-row">可信 IP 采集 <a-switch v-model="draft.collection_enabled" size="small" type="round" aria-label="可信 IP 采集" /></div>
+          <template v-if="draft.collection_enabled">
+            <a-form-item><a-select popup-container=".arco-modal" v-model="draft.collection_group_id" placeholder="选择已有非空 IP 组" aria-label="采集 IP 组"><a-option v-for="group in ipGroups" :key="group.id" :value="group.id">{{ group.name }}</a-option></a-select></a-form-item>
+            <a-form-item><a-select popup-container=".arco-modal" v-model="draft.verification" aria-label="验证方式"><a-option value="ptr">PTR 单向验证</a-option><a-option value="fcrdns">FCrDNS 双向验证</a-option></a-select></a-form-item>
+            <a-form-item label="域名后缀匹配"><a-textarea v-model="draft.suffixText" placeholder="每行一个，例如 .googlebot.com" :auto-size="{ minRows: 2, maxRows: 6 }" /></a-form-item>
+          </template>
+        </template>
         <div class="actions"><a-button @click="draft = null">取消</a-button><a-button type="primary" @click="confirm">确定</a-button></div>
       </a-form>
     </a-modal>
@@ -65,7 +69,13 @@ export default {
     for (const item of configured.values()) if (!presetIds.has(item.id)) items.push(item)
     return { items, draft: null, columns, saving: false, pendingSave: false, saveError: '' }
   },
-  computed: { ipGroups },
+  computed: {
+    ipGroups,
+    dohConfigured() {
+      const config = pluginState.configScope === 'rule' ? pluginState.sharedConfig : pluginState.config
+      return Boolean(config.doh_cluster?.trim() && config.doh_authority?.trim())
+    },
+  },
   methods: {
     formatMatchCondition,
     add() { this.draft = fresh() },
@@ -77,12 +87,10 @@ export default {
       d.name = d.name.trim()
       try { buildMatch('header', d.mode, d.value, false) } catch (error) { return this.$message.error(error.message) }
       if (d.match_group_enabled && !this.ipGroups.some(group => group.id === d.match_group_id && ((group.cidrs || []).length || (group.regions || []).length))) return this.$message.error('请选择已有非空匹配 IP 组')
-      if (d.collection_enabled && !this.ipGroups.some(group => group.id === d.collection_group_id && ((group.cidrs || []).length || (group.regions || []).length))) return this.$message.error('请选择已有非空采集 IP 组')
-      if (d.collection_enabled) {
+      if (this.dohConfigured && d.collection_enabled) {
+        if (!this.ipGroups.some(group => group.id === d.collection_group_id && ((group.cidrs || []).length || (group.regions || []).length))) return this.$message.error('请选择已有非空采集 IP 组')
         const suffixes = d.suffixText.split(/[\s,，]+/).filter(Boolean)
         if (!suffixes.length || suffixes.some(value => !/^\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(value))) return this.$message.error('请填写有效的域名后缀')
-        const config = pluginState.configScope === 'rule' ? pluginState.sharedConfig : pluginState.config
-        if (!config.doh_cluster || !config.doh_authority) return this.$message.error('请先在系统配置中设置 DoH 上游')
       }
       if (d.action === 'challenge' && !(pluginState.configScope === 'rule' ? pluginState.sharedChallengeConfigured : pluginState.config.challenge?.protocol === 'cap' && pluginState.config.challenge.secret)) return this.$message.error('请先配置人机验证')
       const item = { ...d, id: d.id || nextId(this.items), configured: true }

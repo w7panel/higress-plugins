@@ -17,6 +17,11 @@ runInNewContext(script, {
 })
 
 const component = module.exports
+assert.equal(component.computed.dohConfigured(), false)
+pluginState.configScope = 'rule'
+pluginState.sharedConfig = { doh_cluster: 'outbound|443||legacy.dns', doh_authority: 'dns.alidns.com' }
+assert.equal(component.computed.dohConfigured(), true)
+pluginState.configScope = 'global'
 const state = { ...component.data(), ipGroups: [{ id: 'g1', name: 'trusted', cidrs: ['192.0.2.0/24'] }] }
 assert(state.items.length >= 7)
 assert(state.items.every(item => !item.enabled && item.configured === false))
@@ -83,6 +88,7 @@ split.draft.name = 'Split bot'
 split.draft.match_group_enabled = true
 pluginState.config.doh_cluster = 'doh'
 pluginState.config.doh_authority = 'dns.example'
+split.dohConfigured = component.computed.dohConfigured()
 component.methods.confirm.call(split)
 await component.methods.save.call(split)
 assert.deepEqual(JSON.parse(JSON.stringify(saved.rule_by_spider_items[0].limit_by_ipgroup)), { enabled: true, id: 'g1' })
