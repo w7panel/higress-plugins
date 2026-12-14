@@ -1,0 +1,142 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cc-pageprobe-39
+  namespace: default
+data:
+  nginx.conf: |
+    events {}
+    http {
+      include /etc/nginx/mime.types;
+      server {
+        listen 80;
+        root /usr/share/nginx/html;
+        gzip on;
+        gzip_min_length 1;
+        gzip_proxied any;
+        location = /page { try_files /index.html =404; }
+        location = /no-transform {
+          add_header Cache-Control no-transform;
+          try_files /index.html =404;
+        }
+        location = /plain { default_type text/plain; return 200 'PLAIN_MARKER_39'; }
+        location = /error { default_type text/html; return 404 '<!doctype html><title>ERROR_MARKER_39</title>'; }
+      }
+    }
+  index.html: |
+    <!doctype html><html><head><meta charset="utf-8"><title>PAGE_MARKER_39</title>
+    <style>.probe { color: rgb(1, 2, 3); margin: 0px 0px 0px 0px; }</style>
+    <link rel="stylesheet" href="/external.css">
+    <script>const INLINE_JS_MARKER_39 = "inline-original"; document.documentElement.dataset.inline = INLINE_JS_MARKER_39;</script>
+    <script src="/external.js"></script></head><body><div class="probe" id="probe">BODY_MARKER_39</div></body></html>
+  external.css: |
+    .external_probe { color: rgb(4, 5, 6); }
+  external.js: |
+    window.EXTERNAL_JS_MARKER_39 = "external-original";
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cc-pageprobe-39
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: cc-pageprobe-39}
+  template:
+    metadata:
+      labels: {app: cc-pageprobe-39}
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:1.27-alpine
+        ports:
+        - containerPort: 80
+        volumeMounts:
+        - {name: files, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
+        - {name: files, mountPath: /usr/share/nginx/html/index.html, subPath: index.html, readOnly: true}
+        - {name: files, mountPath: /usr/share/nginx/html/external.css, subPath: external.css, readOnly: true}
+        - {name: files, mountPath: /usr/share/nginx/html/external.js, subPath: external.js, readOnly: true}
+      volumes:
+      - name: files
+        configMap: {name: cc-pageprobe-39}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cc-pageprobe-39
+  namespace: default
+spec:
+  selector: {app: cc-pageprobe-39}
+  ports:
+  - {port: 80, targetPort: 80}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cc-pageprobe-39
+  namespace: default
+  annotations:
+    kubernetes.io/ingress.class: higress
+spec:
+  rules:
+  - host: ccpageprobe.fan.b2.sz.w7.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: cc-pageprobe-39
+            port: {number: 80}
+---
+apiVersion: extensions.higress.io/v1alpha1
+kind: WasmPlugin
+metadata:
+  name: cc-pageprobe-39
+  namespace: higress-system
+spec:
+  url: oci://ccr.ccs.tencentyun.com/afan-public/w7panel-pluginccdefense:cc-defense-task34-ac11d22-20261211
+  phase: AUTHZ
+  priority: 342
+  failStrategy: FAIL_OPEN
+  defaultConfigDisable: false
+  defaultConfig:
+    rule_name: cc-pageprobe-39-default
+    local_disabled: true
+    redis:
+      service_name: cc-redis-smoke.default.svc.cluster.local
+      service_port: 6379
+      timeout: 1000
+  matchRules:
+  - ingress: [default/cc-pageprobe-39]
+    configDisable: false
+    config:
+      rule_name: cc-pageprobe-39
+      protection_mode: block
+      failure_mode: fail_open
+      redis:
+        service_name: cc-redis-smoke.default.svc.cluster.local
+        service_port: 6379
+        timeout: 1000
+      rule_by_obfuscator_items:
+      - id: page-all-39
+        limit_by_header: x-page-probe
+        limit_keys: [{key: all}]
+        encrypt_css: true
+        encrypt_js: true
+      - id: page-css-off-39
+        limit_by_header: x-page-probe
+        limit_keys: [{key: css-off}]
+        encrypt_css: false
+        encrypt_js: true
+      - id: page-js-off-39
+        limit_by_header: x-page-probe
+        limit_keys: [{key: js-off}]
+        encrypt_css: true
+        encrypt_js: false
+      - id: page-both-off-39
+        limit_by_header: x-page-probe
+        limit_keys: [{key: both-off}]
+        encrypt_css: false
+        encrypt_js: false
