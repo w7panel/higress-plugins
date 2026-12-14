@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: doh-proxy
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: doh-proxy
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dnsproxy
+          image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag | quote }}
+          args:
+            - --listen=0.0.0.0
+            - --port=0
+            - --https-port=8443
+            - --tls-crt=/tls/tls.crt
+            - --tls-key=/tls/tls.key
+            - {{ printf "--upstream=%s" (required "upstream is required" .Values.upstream) | quote }}
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            tcpSocket:
+              port: https
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              # The upstream image marks its executable with this file capability.
+              add: [NET_BIND_SERVICE]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ default (printf "%s-tls" .Release.Name) .Values.tls.existingSecret }}

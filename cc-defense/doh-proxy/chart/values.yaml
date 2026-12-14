@@ -1,0 +1,9 @@
+image:
+  repository: adguard/dnsproxy
+  tag: v0.78.1
+
+upstream: https://dns.alidns.com/dns-query
+clusterDomain: cluster.local
+
+tls:
+  existingSecret: ""
