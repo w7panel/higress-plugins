@@ -332,6 +332,9 @@ fn obfuscator_rule(cfg: &Config, value_for: impl Fn(&str, &str) -> Option<String
     })
 }
 
+// Leave room below the gateway's 65,535-byte HTTP/2 stream buffer.
+const MAX_OBFUSCATION_BODY_BYTES: usize = 60 * 1024;
+
 fn obfuscate_html(html: &str, css: bool, js: bool) -> Result<String, String> {
     // Keep selectors used by external assets and preserve automatic semicolon insertion.
     ssukka_core::Obfuscator::builder()
@@ -531,7 +534,11 @@ impl HttpContext for Stream {
             let charset_ok = content_parts.all(|part| part.split_once('=').is_none_or(|(key, value)|
                 key.trim() != "charset" || value.trim().trim_matches('"') == "utf-8"));
             let cache_control = self.get_http_response_header("cache-control").ok().flatten().unwrap_or_default().to_ascii_lowercase();
-            if status.as_deref() != Some("200") || !html || !charset_ok ||
+            // Envoy can reject a buffered chunk before Wasm sees it.
+            let has_safe_length = self.get_http_response_header("content-length").ok().flatten()
+                .and_then(|length| length.parse::<u64>().ok())
+                .is_some_and(|length| length <= MAX_OBFUSCATION_BODY_BYTES as u64);
+            if status.as_deref() != Some("200") || !html || !charset_ok || !has_safe_length ||
                 self.get_http_response_header("content-encoding").ok().flatten().is_some_and(|value| !value.eq_ignore_ascii_case("identity")) ||
                 cache_control.contains("no-transform") {
                 self.obfuscator = None;
@@ -552,16 +559,18 @@ impl HttpContext for Stream {
     }
     fn on_http_response_body(&mut self, size: usize, end_of_stream: bool) -> Action {
         let Some((css, js)) = self.obfuscator else { return Action::Continue };
-        // shortcut: pass through HTML larger than 1 MiB; a streaming obfuscator is needed for larger pages.
-        if size > 1024 * 1024 { self.obfuscator = None; return Action::Continue; }
+        if size > MAX_OBFUSCATION_BODY_BYTES { self.obfuscator = None; return Action::Continue; }
         if !end_of_stream { return Action::Pause; }
         self.obfuscator = None;
         let Some(body) = self.get_http_response_body(0, size).ok().flatten() else { return Action::Continue };
         let Ok(html) = std::str::from_utf8(&body) else { return Action::Continue };
         match obfuscate_html(html, css, js) {
-            Ok(output) => { if let Err(error) = self.set_http_response_body(0, size, output.as_bytes()) {
-                hostcalls::log(LogLevel::Error, &format!("cc obfuscator replace failed: {error:?}")).ok();
-            } },
+            Ok(output) if output.len() <= MAX_OBFUSCATION_BODY_BYTES => {
+                if let Err(error) = self.set_http_response_body(0, size, output.as_bytes()) {
+                    hostcalls::log(LogLevel::Error, &format!("cc obfuscator replace failed: {error:?}")).ok();
+                }
+            },
+            Ok(_) => {},
             Err(error) => { hostcalls::log(LogLevel::Error, &format!("cc obfuscator failed: {error}")).ok(); },
         }
         Action::Continue

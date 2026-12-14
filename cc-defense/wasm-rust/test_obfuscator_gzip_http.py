@@ -19,18 +19,35 @@ WASM = Path(os.environ.get("OBFUSCATOR_WASM", Path(__file__).resolve().parent / 
 HTML = (b'<html><body id="loginform" class="demo"><script>var ConsoleEnterExecutes=false\n'
         b'AJAX.scriptHandler.add("example")</script><p>PAGE_PROTECTION_GZIP_TEST</p></body></html>')
 
+LARGE_HTML = HTML.replace(b"</body>", b"<p>" + b"x" * (230 * 1024) + b"</p></body>")
+
 
 class Backend(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def do_GET(self):
         compressed = "gzip" in self.headers.get("Accept-Encoding", "")
-        body = gzip.compress(HTML) if compressed else HTML
+        html = LARGE_HTML if self.path.startswith("/large") else HTML
+        body = gzip.compress(html) if compressed else html
+        chunked = self.path.endswith("-chunked")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
+        if chunked:
+            self.send_header("Transfer-Encoding", "chunked")
+        else:
+            self.send_header("Content-Length", str(len(body)))
         if compressed:
             self.send_header("Content-Encoding", "gzip")
         self.end_headers()
-        self.wfile.write(body)
+        if chunked:
+            for offset in range(0, len(body), 8192):
+                chunk = body[offset:offset + 8192]
+                self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+                self.wfile.flush()
+                time.sleep(.01)
+            self.wfile.write(b"0\r\n\r\n")
+        else:
+            self.wfile.write(body)
 
     def log_message(self, *_):
         pass
@@ -64,6 +81,8 @@ def main():
             'direct_response: {status: 200, body: {inline_string: "upstream-ok"}}',
             'route: {cluster: test_backend}',
         )
+        template = template.replace("          codec_type: AUTO", "          codec_type: AUTO\n"
+                                    "          http2_protocol_options: {initial_stream_window_size: 65535}")
         template, count = re.subn(r"value: '\{\"useCRS\".*\}'",
                                   lambda _: "value: '" + json.dumps(config, separators=(",", ":")) + "'", template)
         assert count == 1
@@ -105,6 +124,19 @@ def main():
             assert b'id="loginform"' in body and b'class="demo"' in body, body[:200]
             assert b"falseAJAX" not in body, body[:200]
             print("gzip client: unmatched response remains gzip; matched HTML is obfuscated")
+
+            for path in ("/", "/small-chunked", "/large-fixed", "/large-chunked"):
+                body = subprocess.check_output([
+                    "curl", "--fail", "--silent", "--show-error", "--http2-prior-knowledge",
+                    "--max-time", "8", "-H", "X-Protect: yes", "-H", "Accept-Encoding: gzip",
+                    f"http://127.0.0.1:{port}{path}",
+                ])
+                if path == "/":
+                    assert body and b"PAGE_PROTECTION_GZIP_TEST" not in body, (path, len(body))
+                else:
+                    expected = LARGE_HTML if path.startswith("/large") else HTML
+                    assert body == expected, (path, len(body), len(expected))
+            print("HTTP/2: small fixed HTML is obfuscated; large and unknown-length HTML pass through")
     finally:
         subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         backend.shutdown()
