@@ -30,7 +30,9 @@ await component.methods.save.call(state)
 assert.equal(saved.rule_by_spider_items.length, 1)
 assert.equal(saved.rule_by_spider_items[0].limit_by_per_header, 'user-agent')
 assert.deepEqual(JSON.parse(JSON.stringify(saved.rule_by_spider_items[0].limit_keys)), [{ key: 'regexp:Googlebot' }])
-assert.equal(saved.rule_by_spider_items[0].trusted_ip_collection, false)
+assert.deepEqual(JSON.parse(JSON.stringify(saved.rule_by_spider_items[0].limit_by_ipgroup)), { enabled: false, id: '' })
+assert.deepEqual(JSON.parse(JSON.stringify(saved.rule_by_spider_items[0].ip_collection)), { enabled: false, verification: 'fcrdns', domain_suffixes: ['.googlebot.com', '.google.com', '.googleusercontent.com'], ip_group: '' })
+assert.equal(saved.rule_by_spider_items[0].trusted_ip_collection, undefined)
 assert.equal(saved.rule_by_spider_items[0].name, 'Googlebot')
 
 const newState = { ...component.data(), ipGroups: state.ipGroups, save() {} }
@@ -58,3 +60,30 @@ pluginState.config.rule_by_spider_items[0].action = 'challenge'
 const challengeState = { ...component.data(), ipGroups: state.ipGroups }
 await component.methods.save.call(challengeState)
 assert.equal(saved.rule_by_spider_items[0].action, 'challenge')
+
+pluginState.config.rule_by_spider_items = [{ id: 'spider-groups', enabled: true, limit_by_header: 'user-agent', limit_keys: [{ key: 'Bot' }], action: 'block', ip_group_enabled: true, ip_group_id: 'g1', trusted_ip_collection: true, verification: 'ptr', domain_suffixes: ['.example.com'] }]
+const migrated = { ...component.data(), ipGroups: state.ipGroups, save() {} }
+const migratedRule = migrated.items.find(item => item.id === 'spider-groups')
+assert.equal(migratedRule.match_group_id, 'g1')
+assert.equal(migratedRule.collection_group_id, 'g1')
+assert.equal(migratedRule.verification, 'ptr')
+migratedRule.collection_enabled = false
+await component.methods.save.call(migrated)
+assert.equal(saved.rule_by_spider_items[0].limit_by_ipgroup.enabled, true)
+assert.equal(saved.rule_by_spider_items[0].ip_collection.enabled, false)
+assert.equal(saved.rule_by_spider_items[0].ip_group_id, undefined)
+
+pluginState.config.rule_by_spider_items = [{ id: 'spider-split', enabled: true, limit_by_header: 'user-agent', limit_keys: [{ key: 'Bot' }], action: 'block', limit_by_ipgroup: { enabled: false, id: 'g1' }, ip_collection: { enabled: true, ip_group: 'g2', verification: 'fcrdns', domain_suffixes: ['.example.com'] } }]
+const split = { ...component.data(), ipGroups: [...state.ipGroups, { id: 'g2', name: 'collection', cidrs: ['198.51.100.0/24'] }], save() {}, $message: { error(message) { throw Error(message) } } }
+const splitRule = split.items.find(item => item.id === 'spider-split')
+assert.equal(splitRule.match_group_enabled, false)
+assert.equal(splitRule.collection_group_id, 'g2')
+component.methods.edit.call(split, splitRule)
+split.draft.name = 'Split bot'
+split.draft.match_group_enabled = true
+pluginState.config.doh_cluster = 'doh'
+pluginState.config.doh_authority = 'dns.example'
+component.methods.confirm.call(split)
+await component.methods.save.call(split)
+assert.deepEqual(JSON.parse(JSON.stringify(saved.rule_by_spider_items[0].limit_by_ipgroup)), { enabled: true, id: 'g1' })
+assert.equal(saved.rule_by_spider_items[0].ip_collection.ip_group, 'g2')

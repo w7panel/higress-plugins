@@ -93,8 +93,8 @@ def main():
             "rule_by_blacklist_items": [{"id": "allow-spider-test", "limit_by_header": "x-allow", "limit_keys": [{"key": "yes"}], "action": "allow"}],
             "rule_by_spider_items": [{"id": "spider-googlebot", "limit_by_per_header": "user-agent",
                 "limit_keys": [{"key": "regexp:Googlebot"}], "action": "block",
-                "ip_group_enabled": True, "ip_group_id": "trusted", "trusted_ip_collection": True,
-                "verification": "fcrdns", "domain_suffixes": [".googlebot.com"]},
+                "limit_by_ipgroup": {"enabled": True, "id": "trusted"},
+                "ip_collection": {"enabled": True, "ip_group": "trusted", "verification": "fcrdns", "domain_suffixes": [".googlebot.com"]}},
                 {"id": "spider-ptr", "limit_by_header": "user-agent", "limit_keys": [{"key": "PtrBot"}],
                  "action": "block", "ip_group_id": "trusted", "trusted_ip_collection": True, "verification": "ptr", "domain_suffixes": [".googlebot.com"]}],
         }

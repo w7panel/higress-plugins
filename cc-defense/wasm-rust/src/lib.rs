@@ -171,8 +171,8 @@ impl Stream {
         let Some(ip) = self.client_ip.parse::<std::net::IpAddr>().ok() else { return };
         let agent = self.user_agent();
         for item in &cfg.rule_by_spider_items {
-            if !item.rule.enabled || !item.trusted_ip_collection || item.rule.match_value(&agent, &cfg.ip_groups).is_none() { continue; }
-            queue_dns(DnsPending { config: Rc::clone(cfg), ip, name: spider_dns::reverse_name(ip), group_id: item.ip_group_id.clone(), suffixes: item.domain_suffixes.clone(), remaining_hosts: Vec::new(), verification: item.verification.clone(), stage: DnsStage::Ptr });
+            if !item.rule.enabled || !item.collection_enabled() || item.rule.match_value(&agent, &cfg.ip_groups).is_none() { continue; }
+            queue_dns(DnsPending { config: Rc::clone(cfg), ip, name: spider_dns::reverse_name(ip), group_id: item.collection_group_id().to_owned(), suffixes: item.collection_suffixes().to_vec(), remaining_hosts: Vec::new(), verification: item.collection_verification().clone(), stage: DnsStage::Ptr });
         }
     }
     fn cap_challenge(&self, cfg: &Rc<Config>) -> Action {
@@ -354,8 +354,8 @@ fn spider_matches(cfg: &Config, agent: &str, ip: &str) -> (Vec<Match>, Vec<(Stri
         let entry = Match { key: format!("spider:{}", item.rule.id), rule_id: item.rule.id.clone(),
             detail: format!("User-Agent = {}", key.key), count: 1, window: 1, penalty: 0,
             action: item.rule.action.clone(), probe: false, stop: true };
-        if !item.ip_group_enabled || parsed_ip.is_some_and(|ip| cfg.ip_group_matches(&item.ip_group_id, ip)) { matched.push(entry); }
-        else { dynamic.push((item.ip_group_id.clone(), entry)); }
+        if !item.match_group_enabled() || parsed_ip.is_some_and(|ip| cfg.ip_group_matches(item.match_group_id(), ip)) { matched.push(entry); }
+        else { dynamic.push((item.match_group_id().to_owned(), entry)); }
     }
     (matched, dynamic)
 }
@@ -1064,6 +1064,14 @@ mod tests {
         value["rule_by_spider_items"][0]["ip_group_enabled"] = false.into();
         let cfg = config::parse(value.to_string().as_bytes()).unwrap();
         assert_eq!(spider_matches(&cfg, "Googlebot", "198.51.100.1").0.len(), 1);
+    }
+    #[test]
+    fn spider_matching_uses_only_its_own_group() {
+        let cfg = config::parse(br#"{"rule_name":"cc","redis":{"service_name":"redis"},"ip_groups":[{"id":"match","name":"match","cidrs":["192.0.2.0/24"]},{"id":"collect","name":"collect","cidrs":["198.51.100.0/24"]}],"rule_by_spider_items":[{"id":"spider-bot","limit_by_header":"user-agent","limit_keys":[{"key":"Bot"}],"action":"block","limit_by_ipgroup":{"enabled":true,"id":"match"},"ip_collection":{"enabled":false,"ip_group":"collect"}}]}"#).unwrap();
+        assert_eq!(spider_matches(&cfg, "Bot", "192.0.2.1").0.len(), 1);
+        let (matched, dynamic) = spider_matches(&cfg, "Bot", "198.51.100.1");
+        assert!(matched.is_empty());
+        assert_eq!(dynamic[0].0, "match");
     }
     #[test]
     fn named_spider_allow_rule_parses_and_matches() {

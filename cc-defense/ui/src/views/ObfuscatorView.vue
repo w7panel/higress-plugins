@@ -61,7 +61,7 @@ const nextId = items => {
   return id
 }
 const columns = [
-  { title: 'ID', dataIndex: 'id', width: 160 },
+  { title: 'ID', dataIndex: 'id', width: 220 },
   { title: '匹配条件', slotName: 'condition' },
   { title: '加密策略', slotName: 'strategy', width: 180 },
   { title: '操作', slotName: 'operation', width: 150 },

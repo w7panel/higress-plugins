@@ -192,11 +192,36 @@ pub struct ObfuscatorRule {
 #[derive(Clone, Debug, Deserialize)]
 pub struct SpiderRule {
     #[serde(flatten)] pub rule: Rule,
+    #[serde(default)] pub limit_by_ipgroup: Option<SpiderIpGroup>,
+    #[serde(default)] pub ip_collection: Option<SpiderCollection>,
     #[serde(default)] pub ip_group_enabled: bool,
     #[serde(default)] pub ip_group_id: String,
     #[serde(default)] pub trusted_ip_collection: bool,
     #[serde(default)] pub verification: Verification,
     #[serde(default)] pub domain_suffixes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct SpiderIpGroup {
+    #[serde(default)] pub enabled: bool,
+    #[serde(default)] pub id: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct SpiderCollection {
+    #[serde(default)] pub enabled: bool,
+    #[serde(default)] pub verification: Verification,
+    #[serde(default)] pub domain_suffixes: Vec<String>,
+    #[serde(default)] pub ip_group: String,
+}
+
+impl SpiderRule {
+    pub fn match_group_enabled(&self) -> bool { self.limit_by_ipgroup.as_ref().map_or(self.ip_group_enabled, |group| group.enabled) }
+    pub fn match_group_id(&self) -> &str { self.limit_by_ipgroup.as_ref().map_or(&self.ip_group_id, |group| &group.id) }
+    pub fn collection_enabled(&self) -> bool { self.ip_collection.as_ref().map_or(self.trusted_ip_collection, |collection| collection.enabled) }
+    pub fn collection_group_id(&self) -> &str { self.ip_collection.as_ref().map_or(&self.ip_group_id, |collection| &collection.ip_group) }
+    pub fn collection_verification(&self) -> &Verification { self.ip_collection.as_ref().map_or(&self.verification, |collection| &collection.verification) }
+    pub fn collection_suffixes(&self) -> &[String] { self.ip_collection.as_ref().map_or(&self.domain_suffixes, |collection| &collection.domain_suffixes) }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -336,10 +361,13 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
         if item.rule.selector().is_none_or(|(kind, name)| !["header", "per_header"].contains(&kind) || !name.eq_ignore_ascii_case("user-agent")) || item.rule.limit_keys.len() != 1 {
             return Err("spider rule needs one user-agent value".into());
         }
-        if (item.ip_group_enabled || item.trusted_ip_collection) && !cfg.ip_groups.iter().any(|group| group.id == item.ip_group_id) {
+        if item.match_group_enabled() && !cfg.ip_groups.iter().any(|group| group.id == item.match_group_id()) {
             return Err("spider rule needs an existing nonempty IP group".into());
         }
-        if item.trusted_ip_collection && (cfg.doh_cluster.is_empty() || cfg.doh_authority.is_empty() || item.domain_suffixes.is_empty() || item.domain_suffixes.iter().any(|suffix| !valid_dns_suffix(suffix))) {
+        if item.collection_enabled() && !cfg.ip_groups.iter().any(|group| group.id == item.collection_group_id()) {
+            return Err("spider rule needs an existing nonempty IP group".into());
+        }
+        if item.collection_enabled() && (cfg.doh_cluster.is_empty() || cfg.doh_authority.is_empty() || item.collection_suffixes().is_empty() || item.collection_suffixes().iter().any(|suffix| !valid_dns_suffix(suffix))) {
             return Err("trusted IP collection needs a DoH upstream and domain suffixes".into());
         }
     }
@@ -708,6 +736,27 @@ mod tests {
         assert!(parse_value(value).unwrap_err().contains("domain suffixes"));
         let invalid = serde_json::json!({"rule_name":"cc","redis":{"service_name":"redis"},"doh_cluster":"bad\ncluster"});
         assert!(parse_value(invalid).unwrap_err().contains("DoH upstream"));
+    }
+    #[test]
+    fn spider_nested_groups_are_independent_and_override_legacy_fields() {
+        let mut value = serde_json::json!({
+            "rule_name":"cc", "redis":{"service_name":"redis"},
+            "doh_cluster":"doh", "doh_authority":"dns.example",
+            "ip_groups":[{"id":"match","name":"match","cidrs":["192.0.2.0/24"]},{"id":"collect","name":"collect","cidrs":["198.51.100.0/24"]}],
+            "rule_by_spider_items":[{"id":"spider-1","limit_by_header":"user-agent","limit_keys":[{"key":"Bot"}],"action":"block",
+                "ip_group_enabled":true,"ip_group_id":"missing","trusted_ip_collection":true,
+                "limit_by_ipgroup":{"enabled":true,"id":"match"},
+                "ip_collection":{"enabled":true,"verification":"ptr","domain_suffixes":[".example.com"],"ip_group":"collect"}}]
+        });
+        let cfg = parse_value(value.clone()).unwrap();
+        let spider = &cfg.rule_by_spider_items[0];
+        assert_eq!(spider.match_group_id(), "match");
+        assert_eq!(spider.collection_group_id(), "collect");
+        assert_eq!(spider.collection_verification(), &Verification::Ptr);
+        value["rule_by_spider_items"][0]["ip_collection"]["ip_group"] = "missing".into();
+        assert!(parse_value(value.clone()).unwrap_err().contains("IP group"));
+        value["rule_by_spider_items"][0]["ip_collection"]["enabled"] = false.into();
+        assert!(parse_value(value).is_ok());
     }
     #[test]
     fn spider_and_obfuscator_rules_coexist_with_unique_ids() {
