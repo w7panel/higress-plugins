@@ -27,7 +27,14 @@ impl Context for Root {
     fn on_http_call_response(&mut self, token_id: u32, _: usize, size: usize, _: usize) {
         let Some(mut pending) = self.dns_calls.remove(&token_id) else { return };
         if size > 65_536 || self.get_http_call_response_header(":status").ok().flatten().as_deref() != Some("200") { retry_forward(pending); return; }
-        let Some(reply) = self.get_http_call_response_body(0, size).ok().flatten().and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok()) else { retry_forward(pending); return };
+        let reply = self.get_http_call_response_body(0, size).ok().flatten().and_then(|body| {
+            if pending.uses_wire_doh() {
+                spider_dns::wire_reply(&body, &pending.name, pending.record_type().0)
+            } else {
+                serde_json::from_slice(&body).ok()
+            }
+        });
+        let Some(reply) = reply else { retry_forward(pending); return };
         match pending.stage {
             DnsStage::Ptr => {
                 let mut hosts = spider_dns::ptr_hosts(&reply, &pending.suffixes);
@@ -114,6 +121,20 @@ impl RootContext for Root {
 struct Stream { context_id: u32, policies: Option<Rc<Policies>>, config: Option<Rc<Config>>, client_ip: String, whitelisted: bool, cap_redeem: bool, cap_body: Vec<u8>, cap_last_chunk: Vec<u8>, obfuscator: Option<(bool, bool)> }
 struct DnsPending { config: Rc<Config>, ip: std::net::IpAddr, name: String, group_id: String, suffixes: Vec<String>, remaining_hosts: Vec<String>, verification: config::Verification, stage: DnsStage }
 enum DnsStage { Ptr, Forward }
+
+impl DnsPending {
+    fn record_type(&self) -> (u16, &'static str) {
+        match self.stage {
+            DnsStage::Ptr => (12, "PTR"),
+            DnsStage::Forward if self.ip.is_ipv4() => (1, "A"),
+            DnsStage::Forward => (28, "AAAA"),
+        }
+    }
+
+    fn uses_wire_doh(&self) -> bool {
+        self.config.doh_authority.eq_ignore_ascii_case("doh.pub")
+    }
+}
 impl Context for Stream {}
 
 const MAX_DNS_TASKS: usize = 4096;
@@ -135,9 +156,17 @@ impl Root {
             queue.drain(..count).collect::<Vec<_>>()
         });
         for pending in tasks {
-            let record_type = match pending.stage { DnsStage::Ptr => "PTR", DnsStage::Forward if pending.ip.is_ipv4() => "A", DnsStage::Forward => "AAAA" };
-            let path = doh_path(&pending.name, record_type);
-            match self.dispatch_http_call(&pending.config.doh_cluster, vec![(":method", "GET"), (":path", &path), (":authority", &pending.config.doh_authority), ("accept", "application/dns-json")], None, vec![], Duration::from_millis(1500)) {
+            let (code, label) = pending.record_type();
+            let (path, accept) = if pending.uses_wire_doh() {
+                let Some(path) = spider_dns::wire_path(&pending.name, code) else {
+                    retry_forward(pending);
+                    continue;
+                };
+                (path, "application/dns-message")
+            } else {
+                (doh_path(&pending.name, label), "application/dns-json")
+            };
+            match self.dispatch_http_call(&pending.config.doh_cluster, vec![(":method", "GET"), (":path", &path), (":authority", &pending.config.doh_authority), ("accept", accept)], None, vec![], Duration::from_millis(1500)) {
                 Ok(call) => { self.dns_calls.insert(call, pending); },
                 Err(code) => { hostcalls::log(LogLevel::Warn, &format!("cc spider DNS dispatch failed: {code:?}")).ok(); },
             }

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Exercise spider matching and async FCrDNS collection with isolated Envoy/Redis/DoH."""
+import base64
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import socket
+import struct
 import subprocess
 import tempfile
 import threading
@@ -15,6 +18,9 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from test_observe_headers import GATEWAY, TEMPLATE, docker, free_port
+
+DOH_HOST = os.environ.get("SPIDER_DOH_HOST", "dns.local")
+DNS_TYPES = {1: "A", 12: "PTR", 28: "AAAA"}
 
 WASM = Path(os.environ.get("SPIDER_WASM", Path(__file__).resolve().parent / "target/wasm32-wasip1/debug/cc_defense.wasm"))
 
@@ -32,8 +38,26 @@ class Backend(BaseHTTPRequestHandler):
 
 class Dns(BaseHTTPRequestHandler):
     def do_GET(self):
-        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-        name, kind = query.get("name", [""])[0], query.get("type", [""])[0]
+        url = urllib.parse.urlsplit(self.path)
+        query = urllib.parse.parse_qs(url.query)
+        expected = "application/dns-message" if DOH_HOST == "doh.pub" else "application/dns-json"
+        assert self.headers["Host"] == DOH_HOST and self.headers["Accept"] == expected
+        if DOH_HOST == "doh.pub":
+            assert url.path == "/dns-query"
+            encoded = query["dns"][0]
+            packet = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+            assert packet[:12] == b"\0\0\x01\0\0\x01\0\0\0\0\0\0"
+            parts, cursor = [], 12
+            while packet[cursor]:
+                end = cursor + 1 + packet[cursor]
+                parts.append(packet[cursor + 1:end].decode())
+                cursor = end
+            record_type, record_class = struct.unpack("!2H", packet[cursor + 1:])
+            assert record_class == 1
+            name, kind = ".".join(parts), DNS_TYPES[record_type]
+        else:
+            assert url.path == "/resolve"
+            name, kind = query["name"][0], query["type"][0]
         answers = []
         if kind == "PTR" and name == "1.100.51.198.in-addr.arpa":
             answers = [{"type": 12, "data": "crawl.googlebot.com."}]
@@ -49,9 +73,20 @@ class Dns(BaseHTTPRequestHandler):
             answers = [{"type": 1, "data": "198.51.100.3"}]
         elif kind == "A" and name == "bad.googlebot.com":
             answers = [{"type": 1, "data": "198.51.100.4"}]
-        body = json.dumps({"Status": 0, "Answer": answers}).encode()
+        if DOH_HOST == "doh.pub":
+            body = struct.pack("!6H", 0, 0x8180, 1, len(answers), 0, 0) + packet[12:]
+            for answer in answers:
+                value = answer["data"]
+                if answer["type"] == 12:
+                    labels = value.rstrip(".").encode().split(b".")
+                    data = b"".join(bytes([len(label)]) + label for label in labels) + b"\0"
+                else:
+                    data = ipaddress.ip_address(value).packed
+                body += b"\xc0\x0c" + struct.pack("!HHIH", answer["type"], 1, 60, len(data)) + data
+        else:
+            body = json.dumps({"Status": 0, "Answer": answers}).encode()
         self.send_response(200)
-        self.send_header("content-type", "application/dns-json")
+        self.send_header("content-type", expected)
         self.send_header("content-length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -88,7 +123,7 @@ def main():
     try:
         config = {
             "rule_name": "cc-spider-test", "redis": {"service_name": "redis", "service_port": redis_port, "password": password, "timeout": 500},
-            "doh_cluster": "doh-test", "doh_authority": "dns.local",
+            "doh_cluster": "doh-test", "doh_authority": DOH_HOST,
             "ip_groups": [{"id": "trusted", "name": "trusted", "cidrs": ["192.0.2.0/24"]}],
             "rule_by_blacklist_items": [{"id": "allow-spider-test", "limit_by_header": "x-allow", "limit_keys": [{"key": "yes"}], "action": "allow"}],
             "rule_by_spider_items": [{"id": "spider-googlebot", "limit_by_per_header": "user-agent",
@@ -161,7 +196,7 @@ def main():
             assert member == "1", member
             members = subprocess.check_output(["redis-cli", "-h", gateway_ip, "-p", str(redis_port), "SMEMBERS", group_key], text=True, env={**os.environ, "REDISCLI_AUTH": password}).splitlines()
             assert "198.51.100.1" in members and "198.51.100.3" in members and "198.51.100.5" in members and "198.51.100.2" not in members, members
-            print("spider static group, PTR/FCrDNS collection, dynamic group, UA filtering: passed")
+            print(f"{DOH_HOST}: spider static group, PTR/FCrDNS collection, dynamic group, UA filtering: passed")
     finally:
         subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for server in (backend, dns):
