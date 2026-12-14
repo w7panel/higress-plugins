@@ -82,7 +82,7 @@ def main():
             'route: {cluster: test_backend}',
         )
         template = template.replace("          codec_type: AUTO", "          codec_type: AUTO\n"
-                                    "          http2_protocol_options: {initial_stream_window_size: 65535}")
+                                    "          http2_protocol_options: {initial_stream_window_size: 1048576}")
         template, count = re.subn(r"value: '\{\"useCRS\".*\}'",
                                   lambda _: "value: '" + json.dumps(config, separators=(",", ":")) + "'", template)
         assert count == 1
@@ -131,12 +131,9 @@ def main():
                     "--max-time", "8", "-H", "X-Protect: yes", "-H", "Accept-Encoding: gzip",
                     f"http://127.0.0.1:{port}{path}",
                 ])
-                if path == "/":
-                    assert body and b"PAGE_PROTECTION_GZIP_TEST" not in body, (path, len(body))
-                else:
-                    expected = LARGE_HTML if path.startswith("/large") else HTML
-                    assert body == expected, (path, len(body), len(expected))
-            print("HTTP/2: small fixed HTML is obfuscated; large and unknown-length HTML pass through")
+                original = LARGE_HTML if path.startswith("/large") else HTML
+                assert body and body != original and b"PAGE_PROTECTION_GZIP_TEST" not in body, (path, len(body))
+            print("HTTP/2: small and large HTML are obfuscated for both fixed-length and chunked responses")
     finally:
         subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         backend.shutdown()
