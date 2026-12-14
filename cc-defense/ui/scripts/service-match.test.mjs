@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildMatch, readMatch } from '../src/utils/service-match.mjs'
+import { buildMatch, formatMatchCondition, readMatch } from '../src/utils/service-match.mjs'
+
+test('list condition text keeps type, name, mode and value in one format', () => {
+  assert.equal(formatMatchCondition('请求 Header', 'fafasfsa', 'exact', '123', false), '请求 Header[fafasfsa] 精准匹配 123')
+  assert.equal(formatMatchCondition('请求 Header', 'fafasfsa', 'exact', '', true), '请求 Header[fafasfsa] 全量匹配')
+  assert.equal(formatMatchCondition('请求 Header', 'User-Agent', 'regex', 'Bytespider', false), '请求 Header[User-Agent] 正则匹配 Bytespider')
+  assert.equal(formatMatchCondition('请求 源IP', 'from-remote-addr', 'group', '可信 IP', false), '请求 源IP[from-remote-addr] IP 组匹配 可信 IP')
+})
 
 test('exact, prefix, regex and all-value rules use the correct selectors', () => {
   assert.deepEqual(buildMatch('header', 'exact', 'alice', false), { selector: 'limit_by_header', key: 'alice' })

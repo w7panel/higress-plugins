@@ -3,7 +3,7 @@
     <div class="heading"><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增规则</a-button></div>
     <a-table :columns="columns" :data="items" row-key="id" :pagination="false">
       <template #ruleName="{ record }"><div>{{ record.name || '未命名规则' }}</div><small class="rule-id">{{ record.id }}</small></template>
-      <template #condition="{ record }">User-Agent {{ record.mode === 'exact' ? '精准' : record.mode === 'prefix' ? '前缀' : '正则' }}匹配 {{ record.value }}</template>
+      <template #condition="{ record }">{{ formatMatchCondition('请求 Header', 'User-Agent', record.mode, record.value, record.all) }}</template>
       <template #limit="{ record }">{{ record.action === 'allow' ? '放行' : record.action === 'block' ? '禁止访问' : '人机验证' }}</template>
       <template #operation="{ record }"><a-link @click="edit(record)">编辑</a-link><a-link v-if="!record.preset" status="danger" @click="remove(record)">删除</a-link></template>
       <template #state="{ record }"><a-switch v-model="record.enabled" @change="record.configured = true; save()" /></template>
@@ -30,7 +30,7 @@
 
 <script>
 import { clone, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
-import { buildMatch, readMatch } from '@/utils/service-match.mjs'
+import { buildMatch, formatMatchCondition, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
 const presets = [
@@ -53,7 +53,7 @@ const fresh = () => ({ id: '', name: '', enabled: true, mode: 'exact', value: ''
 const fromConfig = item => {
   const type = Object.hasOwn(item, 'limit_by_per_header') ? 'limit_by_per_header' : 'limit_by_header'
   const match = readMatch(type, item.limit_keys?.[0]?.key || '')
-  return { ...fresh(), id: item.id, name: item.name || presets.find(([id]) => item.id === `spider-${id}`)?.[1] || '', enabled: item.enabled !== false, mode: match.mode, value: match.value, action: item.action || 'block', ip_group_enabled: !!item.ip_group_enabled, ip_group_id: item.ip_group_id || '', trusted_ip_collection: !!item.trusted_ip_collection, verification: item.verification || 'fcrdns', suffixText: (item.domain_suffixes || []).join('\n'), preset: presetIds.has(item.id) }
+  return { ...fresh(), id: item.id, name: item.name || presets.find(([id]) => item.id === `spider-${id}`)?.[1] || '', enabled: item.enabled !== false, mode: match.mode, value: match.value, all: match.all, action: item.action || 'block', ip_group_enabled: !!item.ip_group_enabled, ip_group_id: item.ip_group_id || '', trusted_ip_collection: !!item.trusted_ip_collection, verification: item.verification || 'fcrdns', suffixText: (item.domain_suffixes || []).join('\n'), preset: presetIds.has(item.id) }
 }
 const columns = [{ title: '名称 / ID', slotName: 'ruleName', width: 180 }, { title: '匹配条件', slotName: 'condition' }, { title: '执行动作', slotName: 'limit' }, { title: '操作', slotName: 'operation', width: 120 }, { title: '状态', slotName: 'state', width: 100 }]
 
@@ -67,6 +67,7 @@ export default {
   },
   computed: { ipGroups },
   methods: {
+    formatMatchCondition,
     add() { this.draft = fresh() },
     edit(item) { this.draft = clone(item) },
     remove(item) { this.items.splice(this.items.indexOf(item), 1); this.save() },

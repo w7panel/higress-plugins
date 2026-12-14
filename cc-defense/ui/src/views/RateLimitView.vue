@@ -53,7 +53,7 @@
         <template v-if="draft.target === 'service' || draft.target === 'new-service'">
           <a-form-item label="匹配类型"><a-select popup-container=".arco-modal" v-model="draft.matchType" :disabled="draft.target === 'service'" @change="draft.name = ''; draft.matchMode = draft.matchType === 'ip' ? 'range' : 'exact'; draft.matchValue = ''">
             <a-option v-if="draft.matchType === 'consumer'" value="consumer" disabled>Consumer（已有规则）</a-option>
-            <a-option value="header">请求 Header</a-option><a-option value="param">请求 URL 参数</a-option><a-option value="cookie">请求 Cookie</a-option><a-option value="ip">请求源 IP</a-option>
+            <a-option value="header">请求 Header</a-option><a-option value="param">请求 URL 参数</a-option><a-option value="cookie">请求 Cookie</a-option><a-option value="ip">请求 源IP</a-option>
           </a-select></a-form-item>
           <a-form-item v-if="draft.matchType !== 'consumer'" label="匹配名称">
             <a-input v-if="draft.matchType === 'ip'" model-value="" disabled />
@@ -103,7 +103,7 @@ const selectors = [
   ['limit_by_header', '请求 Header'], ['limit_by_param', '请求 URL 参数'], ['limit_by_cookie', '请求 Cookie'],
   ['limit_by_consumer', 'Consumer'], ['limit_by_per_header', '动态请求 Header'],
   ['limit_by_per_param', '动态请求 URL 参数'], ['limit_by_per_cookie', '动态请求 Cookie'],
-  ['limit_by_per_consumer', '动态 Consumer'], ['limit_by_per_ip', '请求源 IP'],
+  ['limit_by_per_consumer', '动态 Consumer'], ['limit_by_per_ip', '请求 源IP'],
 ]
 const selectorOptions = selectors.map(([value, label]) => ({ value, label }))
 const kindOptions = [{ value: 'query', label: '按请求次数' }, { value: 'intercept', label: '按拦截次数' }, { value: 'error', label: '按错误页次数' }]

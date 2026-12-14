@@ -7,6 +7,11 @@ const selectors = {
 
 const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+export function formatMatchCondition(type, name, mode, value, all) {
+  const condition = all ? '全量匹配' : ({ exact: '精准匹配', prefix: '前缀匹配', regex: '正则匹配', range: 'IP 段匹配', group: 'IP 组匹配' })[mode]
+  return `${type}[${name}] ${condition}${all ? '' : ` ${value}`}`
+}
+
 export function readMatch(selector, key) {
   const type = Object.keys(selectors).find(name => selectors[name].includes(selector)) || 'header'
   const all = (selector === selectors[type][1] && selector !== selectors[type][0] && key === '*') || (type === 'ip' && key === '0.0.0.0/0')

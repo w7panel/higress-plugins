@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { clientIpSource, clone, countEnabled, getPluginProps, ipGroups, loadPluginState, persistPluginConfig, pluginState } from '../src/utils/plugin-config.js'
-import { buildMatch, readMatch } from '../src/utils/service-match.mjs'
+import { buildMatch, formatMatchCondition, readMatch } from '../src/utils/service-match.mjs'
 
 test('enabled rule counts include legacy rules and exclude disabled rules', () => {
   assert.equal(countEnabled([{ enabled: true }, { enabled: false }], [{}]), 2)
@@ -83,9 +83,10 @@ test('blacklist view creates prefixed IDs and persists each rule switch', async 
     .replace(/^import .+$/gm, '')
     .replace('export default {', 'module.exports = {')
   const module = { exports: {} }
-  runInNewContext(script, { module, pluginState, clone, persistPluginConfig, buildMatch, readMatch, clientIpSource: () => '', ipGroups: () => [], IconPlus: {} })
+  runInNewContext(script, { module, pluginState, clone, persistPluginConfig, buildMatch, formatMatchCondition, readMatch, clientIpSource: () => '', ipGroups: () => [], IconPlus: {} })
   const view = module.exports.data()
   assert.equal(view.items[0].enabled, false)
+  assert.equal(module.exports.methods.conditionText.call(view, view.items[0]), '请求 Header[x-user] 精准匹配 alice')
   module.exports.methods.add.call(view)
   assert.equal(view.draft.id, 'blacklist-10001')
   view.draft.ruleName = 'Known bots'

@@ -3,7 +3,7 @@
     <div class="row heading"><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增规则</a-button></div>
     <a-table :columns="columns" :data="items" row-key="id" :pagination="false">
       <template #ruleName="{ record }"><div>{{ record.ruleName || '未命名规则' }}</div><small class="rule-id">{{ record.id }}</small></template>
-      <template #condition="{ record }">{{ typeNames[record.type] }} {{ record.type === 'limit_by_per_ip' ? clientIpSource : record.type.includes('consumer') ? 'x-mse-consumer' : record.name }} = {{ matchText(record) }}</template>
+      <template #condition="{ record }">{{ conditionText(record) }}</template>
       <template #action="{ record }">{{ actionNames[record.action] }}</template>
       <template #operation="{ record }">
         <a-link @click="edit(record)">编辑</a-link>
@@ -22,7 +22,7 @@
             <a-option value="param">请求 URL 参数</a-option>
             <a-option value="cookie">请求 Cookie</a-option>
             <a-option v-if="draft.matchType === 'consumer'" value="consumer">Consumer（已有规则）</a-option>
-            <a-option value="ip">请求源 IP</a-option>
+            <a-option value="ip">请求 源IP</a-option>
           </a-select>
         </a-form-item>
         <a-form-item v-if="draft.matchType !== 'consumer'" label="匹配名称">
@@ -50,7 +50,7 @@
 
 <script>
 import { clientIpSource, clone, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
-import { buildMatch, readMatch } from '@/utils/service-match.mjs'
+import { buildMatch, formatMatchCondition, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
 const fresh = id => ({ id, ruleName: '', enabled: true, type: 'limit_by_header', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', value: '', action: 'block' })
@@ -72,7 +72,7 @@ export default {
       saveError: '',
       draft: null,
       columns,
-      typeNames: { limit_by_header: '请求 Header', limit_by_per_header: '请求 Header', limit_by_param: '请求 URL 参数', limit_by_per_param: '请求 URL 参数', limit_by_cookie: '请求 Cookie', limit_by_per_cookie: '请求 Cookie', limit_by_consumer: 'Consumer', limit_by_per_consumer: 'Consumer', limit_by_per_ip: '请求源 IP' },
+      typeNames: { limit_by_header: '请求 Header', limit_by_per_header: '请求 Header', limit_by_param: '请求 URL 参数', limit_by_per_param: '请求 URL 参数', limit_by_cookie: '请求 Cookie', limit_by_per_cookie: '请求 Cookie', limit_by_consumer: 'Consumer', limit_by_per_consumer: 'Consumer', limit_by_per_ip: '请求 源IP' },
       actionNames: { allow: '放行', block: '禁止访问', challenge: '人机验证' },
       items: (pluginState.config.rule_by_blacklist_items || []).map((item, index) => {
         const type = Object.keys(item).find(key => key.startsWith('limit_by_')) || 'limit_by_header'
@@ -84,7 +84,7 @@ export default {
   },
   computed: { clientIpSource, ipGroups },
   methods: {
-    matchText(item) { return item.all ? '全量匹配' : item.matchMode === 'group' ? `IP 组：${this.ipGroups.find(group => group.id === item.matchValue)?.name || '已删除'}` : `${item.matchMode === 'prefix' ? '前缀：' : item.matchMode === 'regex' ? '正则：' : ''}${item.matchValue}` },
+    conditionText(item) { return formatMatchCondition(this.typeNames[item.type], item.type === 'limit_by_per_ip' ? this.clientIpSource : item.type.includes('consumer') ? 'x-mse-consumer' : item.name, item.matchMode, item.matchMode === 'group' ? this.ipGroups.find(group => group.id === item.matchValue)?.name || '已删除' : item.matchValue, item.all) },
     add() { this.draft = { ...fresh(nextId(this.items)), editing: false } },
     edit(item) { this.draft = { ...item, editing: true }; if (item.matchType === 'ip' && item.matchMode === 'exact') { this.draft.matchMode = 'range'; this.draft.matchValue = `${item.matchValue}/${item.matchValue.includes(':') ? 128 : 32}` } },
     confirmDraft() {
