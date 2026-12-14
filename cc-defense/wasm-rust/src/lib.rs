@@ -333,9 +333,10 @@ fn obfuscator_rule(cfg: &Config, value_for: impl Fn(&str, &str) -> Option<String
 }
 
 fn obfuscate_html(html: &str, css: bool, js: bool) -> Result<String, String> {
+    // Keep selectors used by external assets and preserve automatic semicolon insertion.
     ssukka_core::Obfuscator::builder()
-        .rename_classes(css).rename_ids(css).minify_css(css).unicode_escape_selectors(css)
-        .minify_js(js).encode_js_strings(js)
+        .rename_classes(false).rename_ids(false).minify_css(css).unicode_escape_selectors(css)
+        .minify_js(false).encode_js_strings(js).js_ast(js)
         .build().obfuscate(html).map_err(|error| error.to_string())
 }
 
@@ -415,6 +416,9 @@ impl HttpContext for Stream {
         }
         self.obfuscator = obfuscator_rule(cfg, |kind, name| self.value_for(kind, name))
             .map(|rule| (rule.encrypt_css, rule.encrypt_js));
+        if self.obfuscator.is_some() {
+            self.set_http_request_header("accept-encoding", Some("identity")).ok();
+        }
         match list_action(cfg, |kind, name| self.value_for(kind, name)) {
             Some((ListAction::Allow, _)) => { self.whitelisted = true; return Action::Continue; },
             Some((action @ (ListAction::Block | ListAction::Challenge), rule_id)) => {
@@ -1015,11 +1019,14 @@ mod tests {
         let rule = obfuscator_rule(&cfg, |_, _| Some("yes".into())).unwrap();
         assert!(!rule.encrypt_css && !rule.encrypt_js);
         assert!(obfuscator_rule(&cfg, |_, _| Some("no".into())).is_none());
-        let html = "<html><head><style>.demo { color: red; }</style><script>const number = 123;</script></head><body><p class=\"demo\">Hello</p></body></html>";
+        let html = "<html><head><style>.demo { color: red; }</style><script>const marker = 'inline-js-marker';</script></head><body><p class=\"demo\">Hello</p></body></html>";
         let output = obfuscate_html(html, false, false).unwrap();
         assert!(output.contains(".demo { color: red; }"));
-        assert!(output.contains("const number = 123;"));
+        assert!(output.contains("const marker = 'inline-js-marker';"));
         assert_ne!(output, html);
+        let enabled = obfuscate_html(html, false, true).unwrap();
+        assert!(enabled.contains("const marker"));
+        assert!(!enabled.contains("inline-js-marker"));
     }
 
     #[test]

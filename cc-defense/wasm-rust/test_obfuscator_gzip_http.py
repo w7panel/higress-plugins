@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Verify page protection works for clients requesting gzip."""
+import gzip
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from test_observe_headers import GATEWAY, TEMPLATE, docker
+
+WASM = Path(os.environ.get("OBFUSCATOR_WASM", Path(__file__).resolve().parent / "target/wasm32-wasip1/release/cc_defense.wasm"))
+HTML = (b'<html><body id="loginform" class="demo"><script>var ConsoleEnterExecutes=false\n'
+        b'AJAX.scriptHandler.add("example")</script><p>PAGE_PROTECTION_GZIP_TEST</p></body></html>')
+
+
+class Backend(BaseHTTPRequestHandler):
+    def do_GET(self):
+        compressed = "gzip" in self.headers.get("Accept-Encoding", "")
+        body = gzip.compress(HTML) if compressed else HTML
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def request(port, protect):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        headers = {"Accept-Encoding": "gzip"}
+        if protect:
+            headers["X-Protect"] = "yes"
+        conn.request("GET", "/", headers=headers)
+        response = conn.getresponse()
+        return response.status, dict((key.lower(), value) for key, value in response.getheaders()), response.read()
+    finally:
+        conn.close()
+
+
+def main():
+    assert WASM.is_file(), WASM
+    gateway_ip = json.loads(docker("network", "inspect", "bridge"))[0]["IPAM"]["Config"][0]["Gateway"]
+    backend = ThreadingHTTPServer((gateway_ip, 0), Backend)
+    threading.Thread(target=backend.serve_forever, daemon=True).start()
+    name = f"cc-obfuscator-gzip-{os.getpid()}"
+    try:
+        config = {"rule_name": "cc-obfuscator-gzip-test", "failure_mode": "fail_open",
+                  "redis": {"service_name": "redis"},
+                  "rule_by_obfuscator_items": [{"id": "obfuscator-test", "limit_by_header": "x-protect",
+                                                 "limit_keys": [{"key": "yes"}]}]}
+        template = TEMPLATE.read_text().replace(
+            'direct_response: {status: 200, body: {inline_string: "upstream-ok"}}',
+            'route: {cluster: test_backend}',
+        )
+        template, count = re.subn(r"value: '\{\"useCRS\".*\}'",
+                                  lambda _: "value: '" + json.dumps(config, separators=(",", ":")) + "'", template)
+        assert count == 1
+        template += f"""\n  clusters:
+  - name: test_backend
+    connect_timeout: 1s
+    type: STATIC
+    load_assignment:
+      cluster_name: test_backend
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address: {{address: {gateway_ip}, port_value: {backend.server_port}}}
+"""
+        with tempfile.TemporaryDirectory(prefix="cc-obfuscator-gzip-") as directory:
+            config_file = Path(directory) / "envoy.yaml"
+            config_file.write_text(template)
+            docker("run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::10000", "-p", "127.0.0.1::9901",
+                   "--entrypoint", "envoy", "-v", f"{config_file}:/etc/envoy/envoy.yaml:ro",
+                   "-v", f"{WASM}:/etc/envoy/plugin.wasm:ro", GATEWAY,
+                   "-c", "/etc/envoy/envoy.yaml", "--concurrency", "2", "--log-level", "warning")
+            port = int(docker("port", name, "10000/tcp").rsplit(":", 1)[1])
+            admin = int(docker("port", name, "9901/tcp").rsplit(":", 1)[1])
+            for _ in range(60):
+                try:
+                    if urllib.request.urlopen(f"http://127.0.0.1:{admin}/ready", timeout=1).read() == b"LIVE\n":
+                        break
+                except OSError:
+                    time.sleep(.2)
+            else:
+                raise RuntimeError("Envoy did not become ready: " + docker("logs", name))
+            status, headers, body = request(port, False)
+            assert status == 200 and headers.get("content-encoding") == "gzip" and gzip.decompress(body) == HTML
+            status, headers, body = request(port, True)
+            assert status == 200 and "content-encoding" not in headers, (status, headers)
+            assert headers.get("cache-control") == "no-store", headers
+            assert body != HTML and b"PAGE_PROTECTION_GZIP_TEST" not in body, body[:200]
+            assert b'id="loginform"' in body and b'class="demo"' in body, body[:200]
+            assert b"falseAJAX" not in body, body[:200]
+            print("gzip client: unmatched response remains gzip; matched HTML is obfuscated")
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        backend.shutdown()
+        backend.server_close()
+
+
+if __name__ == "__main__":
+    main()
