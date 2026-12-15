@@ -72,6 +72,31 @@ test('legacy blacklist field migrates on save and keeps disabled entries', async
   assert.equal(saved.rule_by_blacklist_items[0].enabled, false)
 })
 
+test('system settings save preserves legacy page protection data without creating it', async () => {
+  const script = readFileSync(new URL('../src/views/ResponseRedisView.vue', import.meta.url), 'utf8')
+    .match(/<script>([\s\S]*?)<\/script>/)[1]
+    .replace(/^import .+$/gm, '')
+    .replace('export default {', 'module.exports = {')
+  const module = { exports: {} }
+  runInNewContext(script, { module, pluginState, clone, persistPluginConfig, DOH_HOSTS: [] })
+  const { data, methods } = module.exports
+  const ssukka = { js_string_encoding: 'escapes', domain_lock: ['Legacy.Example'], extension: { values: [null, false] } }
+  for (const legacy of [{ ssukka }, {}]) {
+    let saved
+    globalThis.window = { $wujie: { props: {
+      pluginConfig: { redis: { service_name: 'old-redis' }, ...legacy },
+      savePluginConfig: async config => { saved = config },
+    } } }
+    loadPluginState()
+    const view = { ...data(), ...methods, $message: { success() {}, error: message => { throw new Error(message) } } }
+    view.form.redis.service_name = 'new-redis'
+    await view.submit()
+    assert.equal(saved.redis.service_name, 'new-redis')
+    assert.equal(Object.hasOwn(saved, 'ssukka'), Object.hasOwn(legacy, 'ssukka'))
+    assert.deepEqual(saved.ssukka, legacy.ssukka)
+  }
+})
+
 test('blacklist view creates prefixed IDs and persists each rule switch', async () => {
   let saved
   globalThis.window = { $wujie: { props: { savePluginConfig: async config => { saved = config } } } }

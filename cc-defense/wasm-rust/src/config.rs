@@ -20,85 +20,6 @@ pub struct Config {
     #[serde(default)] pub challenge: Challenge,
     #[serde(default)] pub doh_cluster: String,
     #[serde(default)] pub doh_authority: String,
-    #[serde(default)] pub ssukka: SsukkaSettings,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(default)]
-pub struct SsukkaSettings {
-    pub structural: bool,
-    pub remove_comments: bool,
-    pub collapse_whitespace: bool,
-    pub encode_text_entities: bool,
-    pub encode_attr_entities: bool,
-    pub shuffle_attributes: bool,
-    pub randomize_tag_case: bool,
-    pub rename_classes: bool,
-    pub rename_ids: bool,
-    pub minify_css: bool,
-    pub unicode_escape_selectors: bool,
-    pub minify_js: bool,
-    pub encode_js_strings: bool,
-    pub js_ast: bool,
-    pub js_string_encoding: Option<JsStringEncoding>,
-    pub reserved_strings: Vec<String>,
-    pub string_array_threshold: f32,
-    pub mangle_identifiers: bool,
-    pub poison_names: bool,
-    pub property_keys: bool,
-    pub control_flow_flattening: bool,
-    pub virtualize: bool,
-    pub dead_code_injection: bool,
-    pub dead_code_threshold: f32,
-    pub mba: bool,
-    pub opaque_predicates: bool,
-    pub self_defending: bool,
-    pub domain_lock: Vec<String>,
-    pub lock_expiry_secs: Option<u64>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum JsStringEncoding {
-    None,
-    Escapes,
-    Array,
-}
-
-impl Default for SsukkaSettings {
-    fn default() -> Self {
-        Self {
-            structural: false,
-            remove_comments: true,
-            collapse_whitespace: true,
-            encode_text_entities: true,
-            encode_attr_entities: true,
-            shuffle_attributes: true,
-            randomize_tag_case: true,
-            rename_classes: false,
-            rename_ids: false,
-            minify_css: true,
-            unicode_escape_selectors: true,
-            minify_js: true,
-            encode_js_strings: true,
-            js_ast: true,
-            js_string_encoding: None,
-            reserved_strings: Vec::new(),
-            string_array_threshold: 1.0,
-            mangle_identifiers: false,
-            poison_names: false,
-            property_keys: false,
-            control_flow_flattening: false,
-            virtualize: false,
-            dead_code_injection: false,
-            dead_code_threshold: 0.4,
-            mba: false,
-            opaque_predicates: false,
-            self_defending: false,
-            domain_lock: Vec::new(),
-            lock_expiry_secs: None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -269,32 +190,6 @@ pub struct ObfuscatorRule {
     #[serde(default = "default_enabled")] pub encrypt_js: bool,
 }
 
-impl ObfuscatorRule {
-    pub fn settings(&self, defaults: &SsukkaSettings) -> SsukkaSettings {
-        let Some(html) = self.encrypt_html else { return defaults.clone(); };
-        SsukkaSettings {
-            structural: html,
-            remove_comments: false,
-            collapse_whitespace: html,
-            encode_text_entities: html,
-            encode_attr_entities: html,
-            shuffle_attributes: html,
-            randomize_tag_case: html,
-            rename_classes: false,
-            rename_ids: false,
-            minify_css: true,
-            unicode_escape_selectors: true,
-            minify_js: true,
-            encode_js_strings: true,
-            js_ast: true,
-            control_flow_flattening: true,
-            virtualize: true,
-            js_string_encoding: Some(JsStringEncoding::Array),
-            ..Default::default()
-        }
-    }
-}
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct SpiderRule {
     #[serde(flatten)] pub rule: Rule,
@@ -378,7 +273,7 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
         return Ok(Policies { default: if has_default_rules || (value.get("redis").is_some() && value.get("rule_name").is_some()) { Some(parse_value(value)?) } else { None }, routes: HashMap::new() });
     };
     if object.get("redis").is_none() { return Err("global redis is required for route rules".into()); }
-    let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes", "ip_source", "doh_cluster", "doh_authority", "ssukka"]
+    let shared: Vec<_> = ["redis", "challenge", "failure_mode", "error_status_codes", "ip_source", "doh_cluster", "doh_authority"]
         .into_iter().filter_map(|key| object.get(key).cloned().map(|value| (key, value))).collect();
     let global_groups = object.get("ip_groups").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
     let default = if has_default_rules || (value.get("redis").is_some() && value.get("rule_name").is_some()) { Some(parse_value(value)?) } else { None };
@@ -389,7 +284,6 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
         let names = item.remove("_match_route_").ok_or("_match_route_ must be an array")?;
         item.remove("ip_source");
         item.remove("error_status_codes");
-        item.remove("ssukka");
         for (key, value) in &shared { item.insert((*key).to_owned(), value.clone()); }
         let mut groups = global_groups.clone();
         groups.extend(item.remove("ip_groups").and_then(|value| value.as_array().cloned()).unwrap_or_default());
@@ -407,7 +301,7 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
 
 fn parse_value(value: serde_json::Value) -> Result<Config, String> {
     reject_old_fields(value.as_object().ok_or("configuration must be an object")?)?;
-    let mut cfg: Config = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    let cfg: Config = serde_json::from_value(value).map_err(|e| e.to_string())?;
     if cfg.rule_name.trim().is_empty() || cfg.redis.service_name.trim().is_empty() {
         return Err("rule_name and redis.service_name are required".into());
     }
@@ -426,24 +320,6 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
     if (!cfg.doh_cluster.is_empty() && (cfg.doh_cluster.len() > 256 || !cfg.doh_cluster.bytes().all(|byte| byte.is_ascii_graphic()))) ||
         (!cfg.doh_authority.is_empty() && !valid_dns_hostname(&cfg.doh_authority)) {
         return Err("invalid DoH upstream".into());
-    }
-    for (key, threshold) in [
-        ("string_array_threshold", cfg.ssukka.string_array_threshold),
-        ("dead_code_threshold", cfg.ssukka.dead_code_threshold),
-    ] {
-        if !(0.0..=1.0).contains(&threshold) {
-            return Err(format!("ssukka.{key} must be between 0 and 1"));
-        }
-    }
-    for host in &mut cfg.ssukka.domain_lock {
-        if !valid_dns_hostname(host) {
-            return Err("ssukka.domain_lock must contain valid hostnames".into());
-        }
-        host.make_ascii_lowercase();
-    }
-    // ssukka converts Unix seconds to milliseconds for JavaScript's Date.now().
-    if cfg.ssukka.lock_expiry_secs.is_some_and(|seconds| seconds > 9_007_199_254_740) {
-        return Err("ssukka.lock_expiry_secs exceeds JavaScript's safe integer range".into());
     }
     let mut group_ids = std::collections::HashSet::new();
     for group in &cfg.ip_groups {
@@ -733,53 +609,20 @@ mod tests {
         let cfg = parse(valid).unwrap();
         assert!(cfg.rule_by_obfuscator_items[0].encrypt_css);
         assert!(cfg.rule_by_obfuscator_items[0].encrypt_js);
-        assert!(!cfg.ssukka.structural);
-        assert!(cfg.ssukka.minify_js);
         let invalid = br#"{"rule_name":"cc","redis":{"service_name":"redis"},"rule_by_obfuscator_items":[{"id":"obfuscator-1","limit_by_header":"x-protect","limit_keys":[{"key":""}]}]}"#;
         assert!(parse(invalid).is_err());
     }
+
     #[test]
-    fn routes_use_system_ssukka_settings() {
+    fn accepts_unused_legacy_ssukka_in_global_and_route_config() {
         let policies = parse_policies(br#"{
-            "rule_name": "cc",
-            "redis": {"service_name":"redis"},
-            "ssukka": {
-                "structural":true,"encode_text_entities":false,
-                "js_string_encoding":"array","domain_lock":["Example.COM"],"lock_expiry_secs":1800000000
-            },
-            "_rules_": [{
-                "_match_route_":["default/app"],
-                "rule_name":"app",
-                "ssukka":{"structural":false,"encode_text_entities":true}
-            }]
+            "rule_name":"cc","redis":{"service_name":"redis"},
+            "ssukka":{"domain_lock":["Example.COM"],"js_string_encoding":"array"},
+            "_rules_":[{"_match_route_":["default/app"],"rule_name":"app","ssukka":{"js_string_encoding":"unused"},
+                "rule_by_obfuscator_items":[{"id":"legacy","limit_by_header":"x-protect","limit_keys":[{"key":"yes"}]}]}]
         }"#).unwrap();
-        let global = policies.default.unwrap();
-        let route = &policies.routes["default/app"];
-        for settings in [&global.ssukka, &route.ssukka] {
-            assert!(settings.structural);
-            assert!(!settings.encode_text_entities);
-            assert!(settings.minify_js);
-            assert_eq!(settings.js_string_encoding, Some(JsStringEncoding::Array));
-            assert_eq!(settings.domain_lock, ["example.com"]);
-            assert_eq!(settings.lock_expiry_secs, Some(1_800_000_000));
-        }
-    }
-    #[test]
-    fn validates_system_ssukka_ast_options() {
-        let base = serde_json::json!({"rule_name":"cc","redis":{"service_name":"redis"}});
-        let mut invalid_encoding = base.clone();
-        invalid_encoding["ssukka"]["js_string_encoding"] = serde_json::json!("invalid");
-        assert!(parse_value(invalid_encoding).is_err());
-        for (key, value) in [
-            ("string_array_threshold", serde_json::json!(1.1)),
-            ("dead_code_threshold", serde_json::json!(-0.1)),
-            ("domain_lock", serde_json::json!(["https://example.com"])),
-            ("lock_expiry_secs", serde_json::json!(9_007_199_254_741u64)),
-        ] {
-            let mut config = base.clone();
-            config["ssukka"][key] = value;
-            assert!(parse_value(config).unwrap_err().contains(key), "{key}");
-        }
+        assert!(policies.default.is_some());
+        assert_eq!(policies.routes["default/app"].rule_by_obfuscator_items.len(), 1);
     }
     #[test]
     fn enabled_route_can_have_zero_rules() {

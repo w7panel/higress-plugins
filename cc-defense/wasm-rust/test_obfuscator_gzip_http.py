@@ -53,12 +53,12 @@ class Backend(BaseHTTPRequestHandler):
         pass
 
 
-def request(port, protect):
+def request(port, protect=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         headers = {"Accept-Encoding": "gzip"}
         if protect:
-            headers["X-Protect"] = "yes"
+            headers["X-Protect"] = protect
         conn.request("GET", "/", headers=headers)
         response = conn.getresponse()
         return response.status, dict((key.lower(), value) for key, value in response.getheaders()), response.read()
@@ -75,8 +75,15 @@ def main():
     try:
         config = {"rule_name": "cc-obfuscator-gzip-test", "failure_mode": "fail_open",
                   "redis": {"service_name": "redis"},
+                  "ssukka": {"structural": False, "js_ast": False, "rename_ids": True},
                   "rule_by_obfuscator_items": [{"id": "obfuscator-test", "limit_by_header": "x-protect",
-                                                 "limit_keys": [{"key": "yes"}]}]}
+                                                 "limit_keys": [{"key": "yes"}]},
+                                               {"id": "obfuscator-new", "limit_by_header": "x-protect",
+                                                "limit_keys": [{"key": "new"}], "encrypt_html": True,
+                                                "encrypt_css": True, "encrypt_js": True},
+                                               {"id": "obfuscator-off", "limit_by_header": "x-protect",
+                                                "limit_keys": [{"key": "off"}], "encrypt_html": False,
+                                                "encrypt_css": False, "encrypt_js": False}]}
         template = TEMPLATE.read_text().replace(
             'direct_response: {status: 200, body: {inline_string: "upstream-ok"}}',
             'route: {cluster: test_backend}',
@@ -115,15 +122,22 @@ def main():
                     time.sleep(.2)
             else:
                 raise RuntimeError("Envoy did not become ready: " + docker("logs", name))
-            status, headers, body = request(port, False)
-            assert status == 200 and headers.get("content-encoding") == "gzip" and gzip.decompress(body) == HTML
-            status, headers, body = request(port, True)
-            assert status == 200 and "content-encoding" not in headers, (status, headers)
-            assert headers.get("cache-control") == "no-store", headers
-            assert body != HTML and b"PAGE_PROTECTION_GZIP_TEST" not in body, body[:200]
-            assert b'id="loginform"' in body and b'class="demo"' in body, body[:200]
-            assert b"ConsoleEnterExecutes=false;AJAX.scriptHandler.add(" in body, body[:200]
-            print("gzip client: unmatched response remains gzip; matched HTML is obfuscated")
+            for mode in (None, "off"):
+                status, headers, body = request(port, mode)
+                assert status == 200 and headers.get("content-encoding") == "gzip" and gzip.decompress(body) == HTML
+            for mode in ("yes", "new"):
+                status, headers, body = request(port, mode)
+                assert status == 200 and "content-encoding" not in headers, (status, headers)
+                assert headers.get("cache-control") == "no-store", headers
+                assert b"PAGE_PROTECTION_GZIP_TEST" not in body and b"TextDecoder" in body, body[:200]
+                assert b'id="loginform"' in body and b'class="demo"' in body, body[:200]
+                script = re.search(rb"<script>(.*?)</script>", body, re.I | re.S)[1]
+                assert b"=>{" in script, script
+                subprocess.run(["node"], input=(
+                    b'var AJAX={scriptHandler:{add(value){if(value!=="example"||ConsoleEnterExecutes!==false)throw Error("changed script behavior");globalThis.called=true;}}};\n'
+                    + script + b'\nif(!globalThis.called)throw Error("script did not call AJAX");'
+                ), check=True)
+            print("gzip client: unmatched and all-off stay gzip; legacy and new use the same HTML and JS presets")
 
             for path in ("/", "/small-chunked", "/large-fixed", "/large-chunked"):
                 body = subprocess.check_output([

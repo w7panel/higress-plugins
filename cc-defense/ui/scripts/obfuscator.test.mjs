@@ -7,7 +7,7 @@ const source = readFileSync(new URL('../src/views/ObfuscatorView.vue', import.me
 const script = source.match(/<script>([\s\S]*?)<\/script>/)?.[1].replace(/^import .*$/gm, '').replace('export default', 'module.exports =')
 const module = { exports: {} }
 const pluginState = { config: { rule_by_obfuscator_items: [
-  { id: 'obfuscator-10001', limit_by_header: 'x-test', limit_keys: [{ key: 'old' }] },
+  { id: 'obfuscator-10001', limit_by_header: 'x-test', limit_keys: [{ key: 'old' }], encrypt_css: false },
   { id: 'obfuscator-aaaaaaaaaa', limit_by_header: 'x-test', limit_keys: [{ key: 'taken' }] },
 ] } }
 let saved
@@ -40,12 +40,13 @@ component.methods.edit.call(reloaded, reloaded.items[2])
 assert.equal(reloaded.draft.id, 'obfuscator-nnnnnnnnnn')
 assert.deepEqual([reloaded.draft.encrypt_html, reloaded.draft.encrypt_css, reloaded.draft.encrypt_js], [false, true, false])
 component.methods.edit.call(reloaded, reloaded.items[0])
-assert.equal(reloaded.draft.legacy, true)
-assert.equal(reloaded.draft.encrypt_html, true)
+assert.deepEqual([reloaded.draft.encrypt_html, reloaded.draft.encrypt_css, reloaded.draft.encrypt_js], [true, false, true])
 assert.equal(reloaded.items[0].encrypt_html, undefined)
 component.methods.confirmDraft.call(reloaded)
 await component.methods.persistCurrent.call(reloaded)
 assert.equal(saved.rule_by_obfuscator_items[0].encrypt_html, true)
+assert.equal(saved.rule_by_obfuscator_items[0].encrypt_css, false)
+assert.equal(saved.rule_by_obfuscator_items[0].encrypt_js, true)
 assert.equal(Object.hasOwn(saved.rule_by_obfuscator_items[1], 'encrypt_html'), false)
 state.items.splice(2, 1)
 await component.methods.persistCurrent.call(state)
