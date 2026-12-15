@@ -1,6 +1,7 @@
 const { defineConfig } = require('@vue/cli-service')
 
 module.exports = defineConfig({
+  configureWebpack: require('../../shared/ip-region/webpack.cjs'),
   transpileDependencies: true,
   productionSourceMap: false,
   publicPath: process.env.NODE_ENV === 'production' ? '' : '/',

@@ -19,7 +19,10 @@
     </a-tabs>
     <a-alert v-if="error" type="error">{{ error }}</a-alert>
     <a-table :columns="columns" :data="rows" :loading="loading" row-key="key" :pagination="false" :scroll="{ x: 960 }">
-      <template #source="{ record }">{{ record.sourceIp || '—' }} <a-link class="join-ip-group" v-if="editableGroups.length && record.sourceIp" @click="addIp = record.sourceIp">加入 IP 组</a-link></template>
+      <template #source="{ record }">
+        <div class="log-ip">{{ record.sourceIp || '—' }} <a-link class="join-ip-group" v-if="editableGroups.length && record.sourceIp" @click="addIp = record.sourceIp">加入 IP 组</a-link></div>
+        <ip-region :ip="record.sourceIp" />
+      </template>
       <template #request="{ record }">
         <div>{{ record.request }}</div>
         <small v-if="view === 'logs'">{{ record.method || '—' }} · {{ record.status || '—' }}</small>
@@ -44,6 +47,7 @@ import { clone, getPluginProps, persistPluginConfig, pluginState } from '@/utils
 import { buildMatch } from '@/utils/service-match.mjs'
 import { openTrafficInstall, trafficInstalled } from '@/utils/traffic-metrics.mjs'
 import { IconSearch } from '@arco-design/web-vue/es/icon'
+import IpRegion from '../../../../shared/ip-region/IpRegion.vue'
 
 const dateTime = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`
 const startOfToday = () => { const date = new Date(); date.setHours(0, 0, 0, 0); return date }
@@ -63,7 +67,7 @@ const columns = {
 }
 
 export default {
-  components: { IconSearch },
+  components: { IconSearch, IpRegion },
   data() {
     const start = startOfToday(); const end = new Date(start); end.setDate(end.getDate() + 1)
     return { pluginState, view: 'events', domain: '', sourceIp: '', keyword: '', range: [dateTime(start), dateTime(end)], page: 1, rows: [], hasMore: false, loading: false, error: '', checkingMetrics: false, hasMetrics: false, metricsError: '', addIp: '', selectedGroup: '', addingIp: false }
@@ -131,4 +135,4 @@ export default {
 }
 </script>
 
-<style scoped>.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}.metrics-empty{display:flex;align-items:center;justify-content:center;min-height:360px}small{color:#86909c}.rule-detail{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.modal-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:20px}.page :deep(.join-ip-group){opacity:0;white-space:nowrap}.page :deep(.arco-table-tr:hover .join-ip-group),.page :deep(.arco-table-tr:focus-within .join-ip-group){opacity:1}@media(hover:none){.page :deep(.join-ip-group){opacity:1}}</style>
+<style scoped>.log-ip{overflow-wrap:anywhere}.filters{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px}.filters>*{min-width:140px;max-width:260px}.pager{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:20px}.metrics-empty{display:flex;align-items:center;justify-content:center;min-height:360px}small{color:#86909c}.rule-detail{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.modal-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:20px}.page :deep(.join-ip-group){opacity:0;white-space:nowrap}.page :deep(.arco-table-tr:hover .join-ip-group),.page :deep(.arco-table-tr:focus-within .join-ip-group){opacity:1}@media(hover:none){.page :deep(.join-ip-group){opacity:1}}</style>

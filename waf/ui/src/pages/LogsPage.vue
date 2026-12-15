@@ -32,12 +32,20 @@
         </template>
         <a-tab-pane key="events" title="攻击事件">
           <a-table :columns="model.eventColumns" :data="model.logs" row-key="key" :loading="model.loadingLogs" :pagination="false">
+            <template #source="{ record }">
+              <div class="log-ip">{{ record.sourceIp || '—' }}</div>
+              <ip-region :ip="record.sourceIp" />
+            </template>
             <template #request="{ record }"><div>{{ record.domain || '—' }}{{ record.path || '—' }}</div></template>
             <template #rules="{ record }"><div>{{ record.ruleIds?.join('、') || '—' }}</div><small>{{ model.ruleNames(record.ruleIds) }}</small></template>
           </a-table>
         </a-tab-pane>
         <a-tab-pane key="logs" title="攻击日志">
           <a-table :columns="model.logColumns" :data="model.logs" row-key="key" :loading="model.loadingLogs" :pagination="false">
+            <template #source="{ record }">
+              <div class="log-ip">{{ record.sourceIp || '—' }}</div>
+              <ip-region :ip="record.sourceIp" />
+            </template>
             <template #request="{ record }"><div>{{ record.domain || '—' }}{{ record.path || '—' }}</div><small>请求方法：{{ record.method || '—' }}　状态码：{{ record.status || '—' }}</small></template>
             <template #action="{ record }"><a-link @click="model.openDetail(record)">误报处理</a-link></template>
           </a-table>
@@ -60,9 +68,10 @@
 
 <script>
 import { IconSearch } from '@arco-design/web-vue/es/icon'
+import IpRegion from '../../../../shared/ip-region/IpRegion.vue'
 
 export default {
-  components: { IconSearch },
+  components: { IconSearch, IpRegion },
   props: { model: { type: Object, required: true } },
   computed: {
     hostDrawer() { return window.$wujie?.shadowRoot?.host?.closest('.arco-drawer-container') || null },
@@ -71,5 +80,6 @@ export default {
 </script>
 
 <style scoped>
+.log-ip { overflow-wrap: anywhere; }
 .metrics-empty { display: flex; align-items: center; justify-content: center; min-height: 360px; }
 </style>

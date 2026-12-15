@@ -32,8 +32,8 @@ export default {
       supplementalColumns: [{ title: '规则 ID', dataIndex: 'id', width: 120 }, { title: '规则名称', dataIndex: 'name' }, { title: 'SecRule', slotName: 'rule' }, { title: '操作', slotName: 'action', width: 130 }],
       exceptionColumns: [{ title: '规则 ID', dataIndex: 'id', width: 110 }, { title: '处理方式', dataIndex: 'name' }, { title: '规则内容', dataIndex: 'rule' }, { title: '启用', slotName: 'enabled', width: 90 }, { title: '操作', slotName: 'action', width: 90 }],
       disabledRuleColumns: [{ title: '规则 ID', dataIndex: 'id', width: 110 }, { title: '规则名称', dataIndex: 'name' }, { title: '操作', slotName: 'action', width: 110 }],
-      logColumns: [{ title: '源 IP', dataIndex: 'sourceIp' }, { title: '请求信息', slotName: 'request' }, { title: '触发规则', dataIndex: 'ruleId' }, { title: '处理动作', dataIndex: 'action', render: ({ record }) => record.action === 'block' ? '拦截' : '观察' }, { title: '攻击时间', dataIndex: 'time' }, { title: '操作', slotName: 'action' }],
-      eventColumns: [{ title: '源 IP', dataIndex: 'sourceIp' }, { title: '请求信息', slotName: 'request' }, { title: '触发规则', slotName: 'rules' }, { title: '攻击次数', dataIndex: 'attacks' }, { title: '持续时间', dataIndex: 'duration' }, { title: '开始时间', dataIndex: 'startTime' }],
+      logColumns: [{ title: '源 IP', slotName: 'source' }, { title: '请求信息', slotName: 'request' }, { title: '触发规则', dataIndex: 'ruleId' }, { title: '处理动作', dataIndex: 'action', render: ({ record }) => record.action === 'block' ? '拦截' : '观察' }, { title: '攻击时间', dataIndex: 'time' }, { title: '操作', slotName: 'action' }],
+      eventColumns: [{ title: '源 IP', slotName: 'source' }, { title: '请求信息', slotName: 'request' }, { title: '触发规则', slotName: 'rules' }, { title: '攻击次数', dataIndex: 'attacks' }, { title: '持续时间', dataIndex: 'duration' }, { title: '开始时间', dataIndex: 'startTime' }],
     }
   },
   computed: {
