@@ -113,7 +113,7 @@ impl RootContext for Root {
     }
 }
 
-struct Stream { context_id: u32, policies: Option<Rc<Policies>>, config: Option<Rc<Config>>, client_ip: String, whitelisted: bool, cap_redeem: bool, cap_body: Vec<u8>, cap_last_chunk: Vec<u8>, obfuscator: Option<(bool, bool)> }
+struct Stream { context_id: u32, policies: Option<Rc<Policies>>, config: Option<Rc<Config>>, client_ip: String, whitelisted: bool, cap_redeem: bool, cap_body: Vec<u8>, cap_last_chunk: Vec<u8>, obfuscator: Option<(bool, bool, config::SsukkaSettings)> }
 struct DnsPending { config: Rc<Config>, ip: std::net::IpAddr, name: String, group_id: String, suffixes: Vec<String>, remaining_hosts: Vec<String>, verification: config::Verification, stage: DnsStage }
 enum DnsStage { Ptr, Forward }
 
@@ -343,32 +343,66 @@ fn obfuscator_rule(cfg: &Config, value_for: impl Fn(&str, &str) -> Option<String
         if !item.rule.enabled { return false; }
         let Some((kind, name)) = item.rule.selector() else { return false };
         value_for(kind, name).is_some_and(|value| item.rule.match_value(&value, &cfg.ip_groups).is_some())
-    })
+    }).filter(|rule| rule.encrypt_html != Some(false) || rule.encrypt_css || rule.encrypt_js)
 }
 
 fn obfuscate_html(html: &str, css: bool, js: bool, options: &config::SsukkaSettings) -> Result<String, String> {
-    let obfuscator = ssukka_core::Obfuscator::builder()
-        .structural_obfuscation(options.structural)
-        .remove_comments(options.remove_comments)
-        .collapse_whitespace(options.collapse_whitespace)
-        .encode_text_entities(options.encode_text_entities)
-        .encode_attr_entities(options.encode_attr_entities)
-        .shuffle_attributes(options.shuffle_attributes)
-        .randomize_tag_case(options.randomize_tag_case)
-        .rename_classes(css && js && options.rename_classes)
-        .rename_ids(css && js && options.rename_ids)
-        .minify_css(css && options.minify_css)
-        .unicode_escape_selectors(css && options.unicode_escape_selectors)
-        .minify_js(false)
-        .encode_js_strings(js && options.encode_js_strings)
-        .js_ast(js && options.js_ast)
-        .build();
-    // The ssukka token minifier discards newlines needed for automatic semicolon insertion.
-    if js && options.minify_js {
+    use ssukka_core::{ObfuscationConfig, analysis, config::JsStringEncoding, transform};
+
+    let string_encoding = match (js, options.js_string_encoding) {
+        (false, _) | (_, Some(config::JsStringEncoding::None)) => JsStringEncoding::None,
+        (true, Some(config::JsStringEncoding::Escapes)) => JsStringEncoding::Escapes,
+        (true, Some(config::JsStringEncoding::Array)) => JsStringEncoding::Array,
+        (true, None) if options.encode_js_strings => JsStringEncoding::Escapes,
+        (true, None) => JsStringEncoding::None,
+    };
+    let engine = ObfuscationConfig {
+        structural_obfuscation: options.structural,
+        remove_comments: options.remove_comments,
+        collapse_whitespace: options.collapse_whitespace,
+        encode_text_entities: options.encode_text_entities,
+        encode_attr_entities: options.encode_attr_entities,
+        shuffle_attributes: options.shuffle_attributes,
+        randomize_tag_case: options.randomize_tag_case,
+        rename_classes: css && js && options.rename_classes,
+        rename_ids: css && js && options.rename_ids,
+        minify_css: css && options.minify_css,
+        unicode_escape_selectors: css && options.unicode_escape_selectors,
+        minify_js: false,
+        js_string_encoding: string_encoding,
+        js_ast: js && options.js_ast,
+        reserved_strings: options.reserved_strings.clone(),
+        string_array_threshold: options.string_array_threshold,
+        mangle_identifiers: options.mangle_identifiers,
+        poison_names: options.poison_names,
+        property_keys: options.property_keys,
+        control_flow_flattening: options.control_flow_flattening,
+        virtualize: options.virtualize,
+        dead_code_injection: options.dead_code_injection,
+        dead_code_threshold: options.dead_code_threshold,
+        mba: options.mba,
+        opaque_predicates: options.opaque_predicates,
+        self_defending: options.self_defending,
+        domain_lock: options.domain_lock.clone(),
+        lock_expiry_secs: options.lock_expiry_secs,
+        ..Default::default()
+    };
+    let obfuscate = |input: &str| {
+        let symbols = analysis::analyze(input, &engine);
+        transform::transform(input, &symbols, &engine).map_err(|error| error.to_string())
+    };
+    let minify = js && options.minify_js;
+    let ast = engine.wants_ast();
+    // Minify before token escaping or after AST transforms that need string literals.
+    if minify && !ast {
         let html = minify_inline_js(html)?;
-        return obfuscator.obfuscate(&html).map_err(|error| error.to_string());
+        return obfuscate(&html);
     }
-    obfuscator.obfuscate(html).map_err(|error| error.to_string())
+    let output = obfuscate(html)?;
+    if minify && ast && !engine.self_defending {
+        return minify_inline_js(&output);
+    }
+    Ok(output)
 }
 
 fn minify_inline_js(html: &str) -> Result<String, String> {
@@ -474,7 +508,7 @@ impl HttpContext for Stream {
             return self.verify_request(cfg);
         }
         self.obfuscator = obfuscator_rule(cfg, |kind, name| self.value_for(kind, name))
-            .map(|rule| (rule.encrypt_css, rule.encrypt_js));
+            .map(|rule| (rule.encrypt_css, rule.encrypt_js, rule.settings(&cfg.ssukka)));
         if self.obfuscator.is_some() {
             self.set_http_request_header("accept-encoding", Some("identity")).ok();
         }
@@ -612,12 +646,12 @@ impl HttpContext for Stream {
         Action::Continue
     }
     fn on_http_response_body(&mut self, size: usize, end_of_stream: bool) -> Action {
-        let (Some((css, js)), Some(config)) = (self.obfuscator, self.config.as_ref()) else { return Action::Continue };
+        if self.obfuscator.is_none() { return Action::Continue; }
         if !end_of_stream { return Action::Pause; }
-        self.obfuscator = None;
+        let Some((css, js, options)) = self.obfuscator.take() else { return Action::Continue };
         let Some(body) = self.get_http_response_body(0, size).ok().flatten() else { return Action::Continue };
         let Ok(html) = std::str::from_utf8(&body) else { return Action::Continue };
-        match obfuscate_html(html, css, js, &config.ssukka) {
+        match obfuscate_html(html, css, js, &options) {
             Ok(output) => {
                 if let Err(error) = self.set_http_response_body(0, size, output.as_bytes()) {
                     hostcalls::log(LogLevel::Error, &format!("cc obfuscator replace failed: {error:?}")).ok();
@@ -1101,6 +1135,72 @@ mod tests {
         assert!(output.contains("new TextDecoder().decode(a)"));
         assert!(output.contains("&#20013;&#25991;"));
         assert!(output.contains("false\nflag = true"));
+    }
+
+    #[test]
+    fn obfuscator_presets_are_independent_and_keep_legacy_defaults() {
+        let cfg = config::parse(br#"{
+            "rule_name":"cc","redis":{"service_name":"redis"},
+            "ssukka":{"minify_js":false,"js_string_encoding":"array","string_array_threshold":0,"domain_lock":["legacy.example"]},
+            "rule_by_obfuscator_items":[
+                {"id":"legacy","limit_by_header":"x-protect","limit_keys":[{"key":"legacy"}]},
+                {"id":"html","limit_by_header":"x-protect","limit_keys":[{"key":"html"}],"encrypt_html":true,"encrypt_css":false,"encrypt_js":false},
+                {"id":"css","limit_by_header":"x-protect","limit_keys":[{"key":"css"}],"encrypt_html":false,"encrypt_css":true,"encrypt_js":false},
+                {"id":"js","limit_by_header":"x-protect","limit_keys":[{"key":"js"}],"encrypt_html":false,"encrypt_css":false,"encrypt_js":true},
+                {"id":"off","limit_by_header":"x-protect","limit_keys":[{"key":"off"}],"encrypt_html":false,"encrypt_css":false,"encrypt_js":false},
+                {"id":"fallback","limit_by_header":"x-protect","limit_keys":[{"key":"off"}]}
+            ]
+        }"#).unwrap();
+        let html = r#"<html><head><!--kept--><style>.demo { color: red; }</style><script>function show() { var first = 'rule-array-marker'; var second = '-verified'; globalThis.marker = first + second; } show();</script></head><body><p class="demo">Visible  text</p></body></html>"#;
+        let output = |mode: &str| {
+            let rule = obfuscator_rule(&cfg, |_, _| Some(mode.into())).unwrap();
+            let settings = rule.settings(&cfg.ssukka);
+            obfuscate_html(html, rule.encrypt_css, rule.encrypt_js, &settings).unwrap()
+        };
+        assert!(obfuscator_rule(&cfg, |_, _| Some("off".into())).is_none());
+        let legacy = output("legacy");
+        assert!(legacy.contains("rule-array-marker") && !legacy.contains("<!--kept-->"));
+        assert!(legacy.contains("legacy.example"));
+        let html_only = output("html");
+        assert!(html_only.contains("new TextDecoder().decode(a)"));
+        assert!(html_only.contains("<!--kept-->") && html_only.contains(".demo { color: red; }") && html_only.contains("rule-array-marker"));
+        let css = output("css");
+        assert!(css.contains(r#"<p class="demo">Visible  text</p>"#) && css.contains("rule-array-marker"));
+        assert!(css.contains(r"<style>.\") && css.contains("{color:red}"), "{css}");
+        let js = output("js");
+        assert!(js.contains(r#"<p class="demo">Visible  text</p>"#) && js.contains(".demo { color: red; }"));
+        assert!(!js.contains("legacy.example"));
+        assert!(!js.contains("rule-array-marker") && !js.contains("-verified") && js.contains("=>{") && js.contains(".length;"), "{js}");
+        let script = js.split_once("<script>").unwrap().1.split_once("</script>").unwrap().0;
+        let mut context = boa_engine::Context::default();
+        context.eval(boa_engine::Source::from_bytes(script)).unwrap();
+        let result = context.eval(boa_engine::Source::from_bytes("globalThis.marker")).unwrap();
+        assert_eq!(result.as_string().unwrap().to_std_string_escaped(), "rule-array-marker-verified");
+    }
+
+    #[test]
+    fn obfuscator_applies_ast_string_array_and_runtime_locks() {
+        let mut options = config::SsukkaSettings {
+            js_string_encoding: Some(config::JsStringEncoding::Array),
+            reserved_strings: vec!["KEEP_LABEL".into()],
+            domain_lock: vec!["example.com".into()],
+            lock_expiry_secs: Some(1_800_000_000),
+            ..Default::default()
+        };
+        let html = r#"<html><body><script>window.labels=["KEEP_LABEL","PRIVATE_LABEL_ONE","PRIVATE_LABEL_TWO"];</script></body></html>"#;
+        let output = obfuscate_html(html, true, true, &options).unwrap();
+        assert!(output.contains("KEEP_LABEL"));
+        assert!(!output.contains("PRIVATE_LABEL_ONE"), "{output}");
+        assert!(output.contains("example.com"));
+        assert!(output.contains("Date.now()"));
+
+        let output = obfuscate_html(html, true, false, &options).unwrap();
+        assert!(output.contains("PRIVATE_LABEL_ONE"));
+        assert!(!output.contains("example.com"));
+
+        options.js_ast = false;
+        let output = obfuscate_html(html, true, true, &options).unwrap();
+        assert!(!output.contains("example.com"));
     }
 
     #[test]

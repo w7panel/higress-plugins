@@ -40,6 +40,29 @@ pub struct SsukkaSettings {
     pub minify_js: bool,
     pub encode_js_strings: bool,
     pub js_ast: bool,
+    pub js_string_encoding: Option<JsStringEncoding>,
+    pub reserved_strings: Vec<String>,
+    pub string_array_threshold: f32,
+    pub mangle_identifiers: bool,
+    pub poison_names: bool,
+    pub property_keys: bool,
+    pub control_flow_flattening: bool,
+    pub virtualize: bool,
+    pub dead_code_injection: bool,
+    pub dead_code_threshold: f32,
+    pub mba: bool,
+    pub opaque_predicates: bool,
+    pub self_defending: bool,
+    pub domain_lock: Vec<String>,
+    pub lock_expiry_secs: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum JsStringEncoding {
+    None,
+    Escapes,
+    Array,
 }
 
 impl Default for SsukkaSettings {
@@ -59,6 +82,21 @@ impl Default for SsukkaSettings {
             minify_js: true,
             encode_js_strings: true,
             js_ast: true,
+            js_string_encoding: None,
+            reserved_strings: Vec::new(),
+            string_array_threshold: 1.0,
+            mangle_identifiers: false,
+            poison_names: false,
+            property_keys: false,
+            control_flow_flattening: false,
+            virtualize: false,
+            dead_code_injection: false,
+            dead_code_threshold: 0.4,
+            mba: false,
+            opaque_predicates: false,
+            self_defending: false,
+            domain_lock: Vec::new(),
+            lock_expiry_secs: None,
         }
     }
 }
@@ -226,8 +264,35 @@ pub enum ListAction { Allow, Block, Challenge }
 #[derive(Clone, Debug, Deserialize)]
 pub struct ObfuscatorRule {
     #[serde(flatten)] pub rule: Rule,
+    #[serde(default)] pub encrypt_html: Option<bool>,
     #[serde(default = "default_enabled")] pub encrypt_css: bool,
     #[serde(default = "default_enabled")] pub encrypt_js: bool,
+}
+
+impl ObfuscatorRule {
+    pub fn settings(&self, defaults: &SsukkaSettings) -> SsukkaSettings {
+        let Some(html) = self.encrypt_html else { return defaults.clone(); };
+        SsukkaSettings {
+            structural: html,
+            remove_comments: false,
+            collapse_whitespace: html,
+            encode_text_entities: html,
+            encode_attr_entities: html,
+            shuffle_attributes: html,
+            randomize_tag_case: html,
+            rename_classes: false,
+            rename_ids: false,
+            minify_css: true,
+            unicode_escape_selectors: true,
+            minify_js: true,
+            encode_js_strings: true,
+            js_ast: true,
+            control_flow_flattening: true,
+            virtualize: true,
+            js_string_encoding: Some(JsStringEncoding::Array),
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -342,7 +407,7 @@ pub fn parse_policies(bytes: &[u8]) -> Result<Policies, String> {
 
 fn parse_value(value: serde_json::Value) -> Result<Config, String> {
     reject_old_fields(value.as_object().ok_or("configuration must be an object")?)?;
-    let cfg: Config = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    let mut cfg: Config = serde_json::from_value(value).map_err(|e| e.to_string())?;
     if cfg.rule_name.trim().is_empty() || cfg.redis.service_name.trim().is_empty() {
         return Err("rule_name and redis.service_name are required".into());
     }
@@ -359,8 +424,26 @@ fn parse_value(value: serde_json::Value) -> Result<Config, String> {
         return Err("invalid IP source".into());
     }
     if (!cfg.doh_cluster.is_empty() && (cfg.doh_cluster.len() > 256 || !cfg.doh_cluster.bytes().all(|byte| byte.is_ascii_graphic()))) ||
-        (!cfg.doh_authority.is_empty() && (cfg.doh_authority.len() > 253 || cfg.doh_authority.starts_with('.') || cfg.doh_authority.ends_with('.') || !cfg.doh_authority.split('.').all(|label| !label.is_empty() && label.len() <= 63 && !label.starts_with('-') && !label.ends_with('-') && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')))) {
+        (!cfg.doh_authority.is_empty() && !valid_dns_hostname(&cfg.doh_authority)) {
         return Err("invalid DoH upstream".into());
+    }
+    for (key, threshold) in [
+        ("string_array_threshold", cfg.ssukka.string_array_threshold),
+        ("dead_code_threshold", cfg.ssukka.dead_code_threshold),
+    ] {
+        if !(0.0..=1.0).contains(&threshold) {
+            return Err(format!("ssukka.{key} must be between 0 and 1"));
+        }
+    }
+    for host in &mut cfg.ssukka.domain_lock {
+        if !valid_dns_hostname(host) {
+            return Err("ssukka.domain_lock must contain valid hostnames".into());
+        }
+        host.make_ascii_lowercase();
+    }
+    // ssukka converts Unix seconds to milliseconds for JavaScript's Date.now().
+    if cfg.ssukka.lock_expiry_secs.is_some_and(|seconds| seconds > 9_007_199_254_740) {
+        return Err("ssukka.lock_expiry_secs exceeds JavaScript's safe integer range".into());
     }
     let mut group_ids = std::collections::HashSet::new();
     for group in &cfg.ip_groups {
@@ -431,7 +514,11 @@ fn reject_old_fields(object: &serde_json::Map<String, serde_json::Value>) -> Res
 }
 
 fn valid_dns_suffix(value: &str) -> bool {
-    value.starts_with('.') && value.len() <= 254 && value[1..].split('.').all(|label| !label.is_empty() && label.len() <= 63 && !label.starts_with('-') && !label.ends_with('-') && label.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+    value.strip_prefix('.').is_some_and(valid_dns_hostname)
+}
+
+fn valid_dns_hostname(value: &str) -> bool {
+    value.len() <= 253 && value.split('.').all(|label| !label.is_empty() && label.len() <= 63 && !label.starts_with('-') && !label.ends_with('-') && label.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
 }
 
 impl Config {
@@ -656,7 +743,10 @@ mod tests {
         let policies = parse_policies(br#"{
             "rule_name": "cc",
             "redis": {"service_name":"redis"},
-            "ssukka": {"structural":true,"encode_text_entities":false},
+            "ssukka": {
+                "structural":true,"encode_text_entities":false,
+                "js_string_encoding":"array","domain_lock":["Example.COM"],"lock_expiry_secs":1800000000
+            },
             "_rules_": [{
                 "_match_route_":["default/app"],
                 "rule_name":"app",
@@ -669,6 +759,26 @@ mod tests {
             assert!(settings.structural);
             assert!(!settings.encode_text_entities);
             assert!(settings.minify_js);
+            assert_eq!(settings.js_string_encoding, Some(JsStringEncoding::Array));
+            assert_eq!(settings.domain_lock, ["example.com"]);
+            assert_eq!(settings.lock_expiry_secs, Some(1_800_000_000));
+        }
+    }
+    #[test]
+    fn validates_system_ssukka_ast_options() {
+        let base = serde_json::json!({"rule_name":"cc","redis":{"service_name":"redis"}});
+        let mut invalid_encoding = base.clone();
+        invalid_encoding["ssukka"]["js_string_encoding"] = serde_json::json!("invalid");
+        assert!(parse_value(invalid_encoding).is_err());
+        for (key, value) in [
+            ("string_array_threshold", serde_json::json!(1.1)),
+            ("dead_code_threshold", serde_json::json!(-0.1)),
+            ("domain_lock", serde_json::json!(["https://example.com"])),
+            ("lock_expiry_secs", serde_json::json!(9_007_199_254_741u64)),
+        ] {
+            let mut config = base.clone();
+            config["ssukka"][key] = value;
+            assert!(parse_value(config).unwrap_err().contains(key), "{key}");
         }
     }
     #[test]

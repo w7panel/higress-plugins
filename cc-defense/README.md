@@ -14,7 +14,12 @@
 
 `rule_by_obfuscator_items` 使用与黑白名单相同的匹配类型和 `limit_keys`，首条启用且匹配的规则生效。`encrypt_css` 和 `encrypt_js` 默认开启，可分别关闭内嵌 CSS/JS 处理。规则命中后，网关向上游发送 `Accept-Encoding: identity`，以便处理浏览器通常请求压缩的页面。网关仅改写状态 200、未压缩、UTF-8 且有有效 `Content-Length` 的 `text/html` 响应。缺少有效长度的分块或流式响应直接透传正文；独立 CSS/JS 和带 `no-transform` 的响应也保持原样。Wasm 等待完整正文后再处理，Envoy 的 HTTP/2 单流缓冲必须能容纳匹配规则的页面，否则可能返回空正文。改写响应移除长度与内容校验头，并设置 `Cache-Control: no-store`。源码使用固定版本的 ssukka_core，许可证为 MIT。
 
-「系统配置 · 页面混淆」保存全局 `ssukka` 参数，域名规则继承该配置。缺省时 `structural`、`rename_classes` 和 `rename_ids` 为 `false`，其余开关默认开启。结构混淆依赖浏览器执行恢复脚本。内嵌 CSS 和 JS 的选项仍由各域名规则的 `encrypt_css` 和 `encrypt_js` 控制，同时开启这两个开关时才能重命名 class、ID。`minify_js` 使用 Oxc 压缩，`js_ast` 控制 ssukka 自己的 AST 开关。
+新增或在弹窗中确认编辑的规则保存 `encrypt_html`、`encrypt_css` 和 `encrypt_js` 三个独立开关。HTML 预设开启结构混淆、空白合并、文本及属性实体编码、属性乱序和随机标签大小写；结构混淆依赖浏览器执行恢复脚本。内嵌 CSS 预设开启压缩和选择器 Unicode 转义；内嵌 JS 预设开启 Oxc 压缩、ssukka AST、控制流平坦化、虚拟化和字符串数组。三个开关都关闭时不改写响应。
+
+
+不含 `encrypt_html` 的历史规则继续继承「系统配置 · 页面混淆」的全局 `ssukka` 参数。仅切换规则状态或增删其他规则不会迁移历史配置。`structural`、`rename_classes`、`rename_ids` 和高级 JS 变换默认关闭。结构混淆依赖浏览器执行恢复脚本。内嵌 CSS 和 JS 的选项仍由各域名规则的 `encrypt_css` 和 `encrypt_js` 控制，同时开启这两个开关时才能重命名 class、ID。`minify_js` 使用 Oxc 压缩。普通字符串转义在压缩后执行，AST 变换在压缩前执行。开启 `self_defending` 时跳过 Oxc 压缩，以保留自检校验。
+
+系统配置可分别开启变量重命名、对象属性改写、控制流平坦化和虚拟化、死代码注入、整数改写、恒真分支及自检。高级变换、`domain_lock` 和 `lock_expiry_secs` 在 `js_ast` 与域名内嵌 JS 同时开启时生效。字符串编码 `js_string_encoding` 支持 `none`、`escapes` 和 `array`，缺省时兼容旧的 `encode_js_strings`（默认转义）。字符串数组可用 `reserved_strings` 排除特定值、用 `string_array_threshold` 控制覆盖比例。两个比例字段取值为 0 至 1，字符串数组和死代码的默认比例分别为 1 和 0.4。域名限制允许指定域名及其子域名，到期时间使用 Unix 秒数。
 
 Redis 故障模式作用于所有请求：`fail_closed` 在 Redis 不可用时返回 503，`fail_open` 放行。网关每秒探测一次 Redis，正常请求不会为故障检测额外发起 Redis 调用；`fail_closed` 在首次探测成功前也返回 503。
 

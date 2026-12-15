@@ -4,7 +4,7 @@
     <div class="row heading"><a-button type="primary" @click="add"><template #icon><icon-plus /></template>新增规则</a-button></div>
     <a-table :columns="columns" :data="items" row-key="id" :pagination="false">
       <template #condition="{ record }">{{ conditionText(record) }}</template>
-      <template #strategy="{ record }">HTML · {{ record.encrypt_css ? "CSS" : "" }}{{ record.encrypt_css && record.encrypt_js ? " · " : "" }}{{ record.encrypt_js ? "JS" : "" }}</template>
+      <template #strategy="{ record }">{{ [record.encrypt_html !== false && 'HTML', record.encrypt_css && 'CSS', record.encrypt_js && 'JS'].filter(Boolean).join(' · ') || '—' }}</template>
       <template #operation="{ record }">
         <a-link @click="edit(record)">编辑</a-link>
         <a-link status="danger" @click="items.splice(items.indexOf(record), 1); save()">删除</a-link>
@@ -39,7 +39,14 @@
             <a-input v-else v-model="draft.matchValue" :disabled="draft.all" :placeholder="draft.matchType === 'ip' ? 'IP 或 CIDR' : '需要匹配的值'" />
           </div>
         </a-form-item>
-        <a-form-item label="加密策略"><div class="strategy"><a-checkbox :model-value="true" disabled>加密 HTML 内容</a-checkbox><a-checkbox v-model="draft.encrypt_css">加密内嵌 CSS 内容</a-checkbox><a-checkbox v-model="draft.encrypt_js">加密内嵌 JS 内容</a-checkbox></div></a-form-item>
+        <a-form-item label="加密策略">
+          <div class="strategy">
+            <a-checkbox v-model="draft.encrypt_html">加密 HTML 内容</a-checkbox>
+            <a-checkbox v-model="draft.encrypt_css">加密内嵌 CSS 内容</a-checkbox>
+            <a-checkbox v-model="draft.encrypt_js">加密内嵌 JS 内容</a-checkbox>
+          </div>
+          <template v-if="draft.legacy" #extra>此规则原先继承系统混淆参数，确认后将使用三个开关各自的预设。</template>
+        </a-form-item>
       </a-form>
       <div class="row"><a-button @click="draft = null">取消</a-button><a-button type="primary" @click="confirmDraft">确定</a-button></div>
       </template>
@@ -52,7 +59,7 @@ import { clientIpSource, clone, ipGroups, persistPluginConfig, pluginState } fro
 import { buildMatch, formatMatchCondition, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
-const fresh = id => ({ id, enabled: true, type: 'limit_by_header', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', value: '', encrypt_css: true, encrypt_js: true })
+const fresh = id => ({ id, enabled: true, type: 'limit_by_header', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', value: '', encrypt_html: true, encrypt_css: true, encrypt_js: true })
 const nextId = items => {
   const used = new Set(items.map(item => item.id))
   let id
@@ -82,7 +89,7 @@ export default {
         const type = Object.keys(item).find(key => key.startsWith('limit_by_')) || 'limit_by_header'
         const value = item.limit_keys?.[0]?.key || ''
         const match = readMatch(type, value)
-        return { id: item.id || `obfuscator-${10001 + index}`, enabled: item.enabled !== false, type, name: type === 'limit_by_per_ip' ? '' : item[type], value, matchType: type.includes('consumer') ? 'consumer' : match.type, matchMode: match.mode, matchValue: match.value, all: match.all, encrypt_css: item.encrypt_css !== false, encrypt_js: item.encrypt_js !== false }
+        return { id: item.id || `obfuscator-${10001 + index}`, enabled: item.enabled !== false, type, name: type === 'limit_by_per_ip' ? '' : item[type], value, matchType: type.includes('consumer') ? 'consumer' : match.type, matchMode: match.mode, matchValue: match.value, all: match.all, encrypt_html: item.encrypt_html ?? undefined, encrypt_css: item.encrypt_css !== false, encrypt_js: item.encrypt_js !== false }
       }),
     }
   },
@@ -90,7 +97,7 @@ export default {
   methods: {
     conditionText(item) { return formatMatchCondition(this.typeNames[item.type], item.type === 'limit_by_per_ip' ? this.clientIpSource : item.type.includes('consumer') ? 'x-mse-consumer' : item.name, item.matchMode, item.matchMode === 'group' ? this.ipGroups.find(group => group.id === item.matchValue)?.name || '已删除' : item.matchValue, item.all) },
     add() { this.draft = { ...fresh(nextId(this.items)), editing: false } },
-    edit(item) { this.draft = { ...item, editing: true }; if (item.matchType === 'ip' && item.matchMode === 'exact') { this.draft.matchMode = 'range'; this.draft.matchValue = `${item.matchValue}/${item.matchValue.includes(':') ? 128 : 32}` } },
+    edit(item) { this.draft = { ...item, editing: true, legacy: item.encrypt_html === undefined, encrypt_html: item.encrypt_html !== false }; if (item.matchType === 'ip' && item.matchMode === 'exact') { this.draft.matchMode = 'range'; this.draft.matchValue = `${item.matchValue}/${item.matchValue.includes(':') ? 128 : 32}` } },
     confirmDraft() {
       if (this.draft.matchType === 'ip') this.draft.name = ''
       if (!['consumer', 'ip'].includes(this.draft.matchType) && !this.draft.name?.trim()) return this.$message.error('请填写匹配名称')
@@ -104,6 +111,7 @@ export default {
       const item = { ...this.draft }
       if (item.type === 'limit_by_per_ip') item.name = ''
       delete item.editing
+      delete item.legacy
       const index = this.items.findIndex(current => current.id === item.id)
       if (index < 0) this.items.push(item)
       else this.items.splice(index, 1, item)
@@ -126,7 +134,7 @@ export default {
         }
       }
       const config = clone(pluginState.config)
-      config.rule_by_obfuscator_items = this.items.map(item => ({ id: item.id, enabled: item.enabled, [item.type]: item.type.includes('consumer') || item.type === 'limit_by_per_ip' ? '' : item.name, limit_keys: [{ key: item.value }], encrypt_css: item.encrypt_css, encrypt_js: item.encrypt_js }))
+      config.rule_by_obfuscator_items = this.items.map(item => ({ id: item.id, enabled: item.enabled, [item.type]: item.type.includes('consumer') || item.type === 'limit_by_per_ip' ? '' : item.name, limit_keys: [{ key: item.value }], ...(item.encrypt_html === undefined ? {} : { encrypt_html: item.encrypt_html }), encrypt_css: item.encrypt_css, encrypt_js: item.encrypt_js }))
       await persistPluginConfig(config, ['rule_by_obfuscator_items'])
     },
   },

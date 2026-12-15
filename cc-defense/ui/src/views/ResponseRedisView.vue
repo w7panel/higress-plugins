@@ -79,6 +79,45 @@
             </div>
           </div>
         </fieldset>
+        <fieldset class="ssukka-group">
+          <legend>JS 字符串与运行限制</legend>
+          <div class="form-grid">
+            <a-form-item>
+              <template #label>字符串编码方式 <code class="config-key">js_string_encoding</code></template>
+              <a-select v-model="form.ssukka.js_string_encoding" popup-container="#app">
+                <a-option value="none">关闭</a-option>
+                <a-option value="escapes">字符转义</a-option>
+                <a-option value="array">字符串数组</a-option>
+              </a-select>
+              <template #extra>字符串数组需要开启 ssukka AST 模式，关闭 AST 时回退为字符转义。</template>
+            </a-form-item>
+            <a-form-item>
+              <template #label>字符串数组编码比例 <code class="config-key">string_array_threshold</code></template>
+              <a-input-number v-model="form.ssukka.string_array_threshold" :min="0" :max="1" :step="0.1" class="full-control" />
+              <template #extra>0 至 1。控制符合条件的字符串有多少进入数组，默认 1。</template>
+            </a-form-item>
+            <a-form-item>
+              <template #label>保留字符串 <code class="config-key">reserved_strings</code></template>
+              <a-textarea v-model="form.ssukka.reserved_strings" :auto-size="{ minRows: 2, maxRows: 6 }" />
+              <template #extra>每行一个值。完全匹配的字符串不会进入字符串数组。</template>
+            </a-form-item>
+            <a-form-item>
+              <template #label>死代码插入比例 <code class="config-key">dead_code_threshold</code></template>
+              <a-input-number v-model="form.ssukka.dead_code_threshold" :min="0" :max="1" :step="0.1" class="full-control" />
+              <template #extra>0 至 1。仅在开启死代码注入时生效，默认 0.4。</template>
+            </a-form-item>
+            <a-form-item>
+              <template #label>允许的域名 <code class="config-key">domain_lock</code></template>
+              <a-textarea v-model="form.ssukka.domain_lock" :auto-size="{ minRows: 2, maxRows: 6 }" placeholder="example.com" />
+              <template #extra>每行一个域名，允许该域名及子域名运行脚本。留空表示不限域名。</template>
+            </a-form-item>
+            <a-form-item>
+              <template #label>到期时间 <code class="config-key">lock_expiry_secs</code></template>
+              <a-input-number v-model="form.ssukka.lock_expiry_secs" :min="0" :max="maxLockExpiry" :precision="0" class="full-control" />
+              <template #extra>Unix 时间戳，单位秒。到期后脚本停止运行，留空表示永久有效。</template>
+            </a-form-item>
+          </div>
+        </fieldset>
       </a-form>
     </div>
     </template>
@@ -111,26 +150,49 @@ const ssukkaGroups = [
   ] },
   { label: '内嵌 JS', options: [
     ['minify_js', '压缩 JS', true, '域名规则开启内嵌 JS 时，由 Oxc 解析并压缩脚本，保留语句边界。'],
-    ['encode_js_strings', '转义 JS 字符串', true, '域名规则开启内嵌 JS 时，将字符串字面量中的字符写成转义形式。'],
-    ['js_ast', 'ssukka AST 模式', true, '控制 ssukka 的语法树开关，在使用需要语法树的变换时生效。Oxc 压缩由「压缩 JS」单独控制。'],
+    ['js_ast', 'ssukka AST 模式', true, '域名规则开启内嵌 JS 时，允许使用下面的语法树变换和运行限制。Oxc 压缩由「压缩 JS」单独控制。'],
+  ] },
+  { label: 'JS 语法树变换', options: [
+    ['mangle_identifiers', '缩短局部变量名', false, '将局部变量替换为较短的名字，保留顶层名称。'],
+    ['poison_names', '替换局部变量名', false, '为局部变量生成具有误导性的名字。'],
+    ['property_keys', '改写对象属性键', false, '改成计算属性，使字符串数组可以编码属性名。'],
+    ['control_flow_flattening', '控制流平坦化', false, '将符合条件的顺序语句改成由 switch 分派执行。'],
+    ['virtualize', '控制流虚拟化', false, '将符合条件的语句转换为由 JavaScript 解释器执行的字节码。'],
+    ['dead_code_injection', '注入死代码', false, '插入受恒假条件保护的代码。'],
+    ['mba', '改写整数常量', false, '用等价的布尔算术表达式替换整数。'],
+    ['opaque_predicates', '插入恒真条件', false, '给符合条件的语句加上结果恒真的分支。'],
+    ['self_defending', '检测格式化或篡改', false, '插入自检脚本，检测到改动时禁用 console。开启后跳过 Oxc 压缩，以保留自检校验。'],
   ] },
 ]
+
+const maxLockExpiry = Math.floor(Number.MAX_SAFE_INTEGER / 1000)
+const isHostname = value => value.length <= 253 && value.split('.').every(label => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label))
 
 export default {
   data() {
     const config = clone(pluginState.config)
+    const settings = config.ssukka || {}
     return {
       saving: false,
       dohHosts: DOH_HOSTS,
       ssukkaGroups,
+      maxLockExpiry,
       pluginState,
       form: {
         failure_mode: config.failure_mode || 'fail_open',
         error_status_codes: (config.error_status_codes || [403, 404]).map(String),
         ip_source: config.ip_source || 'from-header-x-forwarded-for',
         doh_authority: config.doh_authority || '',
-        ssukka: Object.fromEntries(ssukkaGroups.flatMap(group => group.options)
-          .map(([key, , defaultValue]) => [key, config.ssukka?.[key] ?? defaultValue])),
+        ssukka: {
+          ...Object.fromEntries(ssukkaGroups.flatMap(group => group.options)
+            .map(([key, , defaultValue]) => [key, settings[key] ?? defaultValue])),
+          js_string_encoding: settings.js_string_encoding ?? (settings.encode_js_strings === false ? 'none' : 'escapes'),
+          string_array_threshold: settings.string_array_threshold ?? 1,
+          dead_code_threshold: settings.dead_code_threshold ?? 0.4,
+          reserved_strings: (settings.reserved_strings || []).join('\n'),
+          domain_lock: (settings.domain_lock || []).join('\n'),
+          lock_expiry_secs: settings.lock_expiry_secs ?? undefined,
+        },
         redis: {
           service_name: config?.redis?.service_name || '',
           service_port: Number(config?.redis?.service_port || 6379),
@@ -154,9 +216,21 @@ export default {
         return false
       }
       const host = this.form.doh_authority.trim()
-      if ((host || pluginState.config.doh_authority) &&
-          (host.length > 253 || !host.split('.').every(label => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label)))) {
+      if ((host || pluginState.config.doh_authority) && !isHostname(host)) {
         this.$message.error('请输入有效的 DoH Host')
+        return false
+      }
+      const { string_array_threshold, dead_code_threshold, lock_expiry_secs, domain_lock } = this.form.ssukka
+      if ([string_array_threshold, dead_code_threshold].some(value => !Number.isFinite(value) || value < 0 || value > 1)) {
+        this.$message.error('字符串数组和死代码比例必须在 0 至 1 之间')
+        return false
+      }
+      if (domain_lock.split(/\s+/).filter(Boolean).some(value => !isHostname(value))) {
+        this.$message.error('请输入有效的脚本允许域名')
+        return false
+      }
+      if (lock_expiry_secs != null && (!Number.isInteger(lock_expiry_secs) || lock_expiry_secs < 0 || lock_expiry_secs > maxLockExpiry)) {
+        this.$message.error('请输入有效的 Unix 到期时间戳')
         return false
       }
       return true
@@ -170,7 +244,14 @@ export default {
         ip_source: this.form.ip_source,
         doh_cluster: host ? DOH_CLUSTER : '',
         doh_authority: host,
-        ssukka: { ...clone(pluginState.config.ssukka), ...this.form.ssukka },
+        ssukka: {
+          ...clone(pluginState.config.ssukka),
+          ...this.form.ssukka,
+          encode_js_strings: this.form.ssukka.js_string_encoding !== 'none',
+          reserved_strings: this.form.ssukka.reserved_strings.split(/\r?\n/).filter(Boolean),
+          domain_lock: this.form.ssukka.domain_lock.toLowerCase().split(/\s+/).filter(Boolean),
+          lock_expiry_secs: this.form.ssukka.lock_expiry_secs ?? null,
+        },
         redis: {
           ...clone(pluginState.config.redis),
           service_name: this.form.redis.service_name,
