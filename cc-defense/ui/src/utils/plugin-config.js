@@ -27,13 +27,9 @@ export function getPluginProps() {
   return window.$wujie?.props || {}
 }
 
-function createRuleName(length = 10) {
+export function randomRuleSuffix() {
   const chars = 'abcdefghijklmnopqrstuvwxyz'
-  let suffix = ''
-  for (let i = 0; i < length; i += 1) {
-    suffix += chars[parseInt(Math.random() * chars.length, 10)]
-  }
-  return `rate-limit-rule-${suffix}`
+  return Array.from({ length: 10 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
 }
 
 function normalizePluginConfig(value) {
@@ -44,7 +40,7 @@ function normalizePluginConfig(value) {
   delete config.rule_items
   delete config.show_limit_quota_header
   const normalized = {
-    rule_name: config.rule_name || createRuleName(),
+    rule_name: config.rule_name || `rate-limit-rule-${randomRuleSuffix()}`,
     ...config,
   }
   return normalized

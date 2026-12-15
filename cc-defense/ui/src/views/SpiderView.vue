@@ -33,7 +33,7 @@
 </template>
 
 <script>
-import { clone, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { clone, ipGroups, persistPluginConfig, pluginState, randomRuleSuffix } from '@/utils/plugin-config'
 import { buildMatch, formatMatchCondition, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
@@ -49,7 +49,7 @@ const presetIds = new Set(presets.map(([id]) => `spider-${id}`))
 const nextId = items => {
   const used = new Set(items.map(item => item.id))
   let id
-  do { id = `spider-${Array.from({ length: 10 }, () => 'abcdefghijklmnopqrstuvwxyz'[Math.floor(Math.random() * 26)]).join('')}` }
+  do { id = `spider-${randomRuleSuffix()}` }
   while (used.has(id))
   return id
 }

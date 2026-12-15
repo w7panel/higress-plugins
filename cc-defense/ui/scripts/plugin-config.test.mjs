@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { clientIpSource, clone, countEnabled, getPluginProps, ipGroups, loadPluginState, persistPluginConfig, pluginState } from '../src/utils/plugin-config.js'
+import { clientIpSource, clone, countEnabled, getPluginProps, ipGroups, loadPluginState, persistPluginConfig, pluginState, randomRuleSuffix } from '../src/utils/plugin-config.js'
 import { buildMatch, formatMatchCondition, readMatch } from '../src/utils/service-match.mjs'
 
 test('enabled rule counts include legacy rules and exclude disabled rules', () => {
@@ -108,23 +108,32 @@ test('blacklist view creates prefixed IDs and persists each rule switch', async 
     .replace(/^import .+$/gm, '')
     .replace('export default {', 'module.exports = {')
   const module = { exports: {} }
-  runInNewContext(script, { module, pluginState, clone, persistPluginConfig, buildMatch, formatMatchCondition, readMatch, clientIpSource: () => '', ipGroups: () => [], IconPlus: {} })
+  runInNewContext(script, { module, pluginState, randomRuleSuffix, clone, persistPluginConfig, buildMatch, formatMatchCondition, readMatch, clientIpSource: () => '', ipGroups: () => [], IconPlus: {} })
   const view = module.exports.data()
   assert.equal(view.items[0].enabled, false)
   assert.equal(module.exports.methods.conditionText.call(view, view.items[0]), '请求 Header[x-user] 精准匹配 alice')
   module.exports.methods.add.call(view)
-  assert.equal(view.draft.id, 'blacklist-10001')
+  const newId = view.draft.id
+  assert.match(newId, /^blacklist-[a-z]{10}$/)
   view.draft.ruleName = 'Known bots'
   view.draft.name = 'user-agent'
   view.draft.matchValue = 'Bot'
   view.save = async () => module.exports.methods.persistCurrent.call(view)
   module.exports.methods.confirmDraft.call(view)
   await view.save()
+  assert.equal(saved.rule_by_blacklist_items[0].id, '10001')
+  assert.equal(saved.rule_by_blacklist_items[1].id, newId)
   assert.equal(saved.rule_by_blacklist_items[1].name, 'Known bots')
   view.items[0].enabled = true
   await module.exports.methods.persistCurrent.call(view)
   assert.equal(saved.rule_by_blacklist_items[0].enabled, true)
   assert.equal(saved.list_items, undefined)
+
+  pluginState.config.rule_by_blacklist_items.push({ limit_by_header: 'x-user', limit_keys: [{ key: 'bob' }] })
+  const reopened = module.exports.data()
+  assert.equal(reopened.items[1].id, newId)
+  assert.match(reopened.items[2].id, /^blacklist-[a-z]{10}$/)
+  assert.notEqual(reopened.items[2].id, newId)
 })
 
 test('retries a resource version conflict once', async () => {

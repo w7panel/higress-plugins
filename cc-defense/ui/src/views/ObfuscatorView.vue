@@ -54,7 +54,7 @@
 </template>
 
 <script>
-import { clientIpSource, clone, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { clientIpSource, clone, ipGroups, persistPluginConfig, pluginState, randomRuleSuffix } from '@/utils/plugin-config'
 import { buildMatch, formatMatchCondition, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
@@ -62,7 +62,7 @@ const fresh = id => ({ id, enabled: true, type: 'limit_by_header', matchType: 'h
 const nextId = items => {
   const used = new Set(items.map(item => item.id))
   let id
-  do { id = `obfuscator-${Array.from({ length: 10 }, () => 'abcdefghijklmnopqrstuvwxyz'[Math.floor(Math.random() * 26)]).join('')}` }
+  do { id = `obfuscator-${randomRuleSuffix()}` }
   while (used.has(id))
   return id
 }

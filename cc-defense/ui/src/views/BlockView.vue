@@ -49,12 +49,18 @@
 </template>
 
 <script>
-import { clientIpSource, clone, ipGroups, persistPluginConfig, pluginState } from '@/utils/plugin-config'
+import { clientIpSource, clone, ipGroups, persistPluginConfig, pluginState, randomRuleSuffix } from '@/utils/plugin-config'
 import { buildMatch, formatMatchCondition, readMatch } from '@/utils/service-match.mjs'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 
 const fresh = id => ({ id, ruleName: '', enabled: true, type: 'limit_by_header', matchType: 'header', matchMode: 'exact', matchValue: '', all: false, name: '', value: '', action: 'block' })
-const nextId = items => { const used = new Set(items.map(item => String(item.id))); let id = 10001; while (used.has(`blacklist-${id}`)) id += 1; return `blacklist-${id}` }
+const nextId = used => {
+  let id
+  do { id = `blacklist-${randomRuleSuffix()}` }
+  while (used.has(id))
+  used.add(id)
+  return id
+}
 const columns = [
   { title: '名称 / ID', slotName: 'ruleName', width: 180 },
   { title: '匹配条件', slotName: 'condition' },
@@ -66,6 +72,8 @@ const columns = [
 export default {
   components: { IconPlus },
   data() {
+    const rules = pluginState.config.rule_by_blacklist_items || []
+    const used = new Set(rules.map(item => item.id))
     return {
       saving: false,
       pendingSave: false,
@@ -74,18 +82,18 @@ export default {
       columns,
       typeNames: { limit_by_header: '请求 Header', limit_by_per_header: '请求 Header', limit_by_param: '请求 URL 参数', limit_by_per_param: '请求 URL 参数', limit_by_cookie: '请求 Cookie', limit_by_per_cookie: '请求 Cookie', limit_by_consumer: 'Consumer', limit_by_per_consumer: 'Consumer', limit_by_per_ip: '请求 源IP' },
       actionNames: { allow: '放行', block: '禁止访问', challenge: '人机验证' },
-      items: (pluginState.config.rule_by_blacklist_items || []).map((item, index) => {
+      items: rules.map(item => {
         const type = Object.keys(item).find(key => key.startsWith('limit_by_')) || 'limit_by_header'
         const value = item.limit_keys?.[0]?.key || ''
         const match = readMatch(type, value)
-        return { id: item.id || `blacklist-${10001 + index}`, ruleName: item.name || '', enabled: item.enabled !== false, type, name: type === 'limit_by_per_ip' ? '' : item[type], value, matchType: type.includes('consumer') ? 'consumer' : match.type, matchMode: match.mode, matchValue: match.value, all: match.all, action: item.action || 'block' }
+        return { id: item.id || nextId(used), ruleName: item.name || '', enabled: item.enabled !== false, type, name: type === 'limit_by_per_ip' ? '' : item[type], value, matchType: type.includes('consumer') ? 'consumer' : match.type, matchMode: match.mode, matchValue: match.value, all: match.all, action: item.action || 'block' }
       }),
     }
   },
   computed: { clientIpSource, ipGroups },
   methods: {
     conditionText(item) { return formatMatchCondition(this.typeNames[item.type], item.type === 'limit_by_per_ip' ? this.clientIpSource : item.type.includes('consumer') ? 'x-mse-consumer' : item.name, item.matchMode, item.matchMode === 'group' ? this.ipGroups.find(group => group.id === item.matchValue)?.name || '已删除' : item.matchValue, item.all) },
-    add() { this.draft = { ...fresh(nextId(this.items)), editing: false } },
+    add() { this.draft = { ...fresh(nextId(new Set(this.items.map(item => item.id)))), editing: false } },
     edit(item) { this.draft = { ...item, editing: true }; if (item.matchType === 'ip' && item.matchMode === 'exact') { this.draft.matchMode = 'range'; this.draft.matchValue = `${item.matchValue}/${item.matchValue.includes(':') ? 128 : 32}` } },
     confirmDraft() {
       if (!this.draft.ruleName?.trim()) return this.$message.error('请填写名称')

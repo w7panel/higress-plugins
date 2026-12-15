@@ -12,12 +12,10 @@ const pluginState = { config: { rule_by_obfuscator_items: [
 ] } }
 let saved
 let sequence = 0
-const mockMath = Object.create(Math)
-mockMath.random = () => sequence++ < 10 ? 0 : 0.5
+const randomRuleSuffix = () => (sequence++ === 0 ? 'aaaaaaaaaa' : 'nnnnnnnnnn')
 runInNewContext(script, {
-  module, pluginState, clone: value => JSON.parse(JSON.stringify(value)), ipGroups: () => [], clientIpSource: () => 'from-remote-addr',
+  module, pluginState, randomRuleSuffix, clone: value => JSON.parse(JSON.stringify(value)), ipGroups: () => [], clientIpSource: () => 'from-remote-addr',
   persistPluginConfig: async value => { saved = value }, buildMatch, formatMatchCondition, readMatch, IconPlus: {},
-  Math: mockMath,
 })
 
 const component = module.exports
