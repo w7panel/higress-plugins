@@ -1,8 +1,8 @@
 image:
-  repository: adguard/dnsproxy
-  tag: v0.78.1
+  repository: ccr.ccs.tencentyun.com/afan-public/w7panel-pluginccdefense
+  tag: "doh-proxy-1.0.0"
 
-upstream: https://dns.alidns.com/dns-query
+dnsUpstream: "223.5.5.5:53"
 clusterDomain: cluster.local
 
 tls:

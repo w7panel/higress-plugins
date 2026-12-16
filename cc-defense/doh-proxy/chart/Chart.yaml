@@ -2,5 +2,5 @@ apiVersion: v2
 name: doh-proxy
 description: Cluster-local DNS-over-HTTPS resolver for CC trusted IP collection
 type: application
-version: 0.1.0
-appVersion: "v0.78.1"
+version: 1.0.5
+appVersion: "1.0.0"

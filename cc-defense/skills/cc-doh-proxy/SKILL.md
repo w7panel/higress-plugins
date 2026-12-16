@@ -17,9 +17,9 @@ helm upgrade --install doh-proxy cc-defense/doh-proxy/chart --namespace default 
 kubectl -n default get deployment/doh-proxy service/doh-proxy
 ```
 
-Chart 使用 `adguard/dnsproxy:v0.78.1`，提供集群内 HTTPS ClusterIP Service，端口 `443` 转到容器的 `8443`。Service Host 格式为 `<release>.<namespace>.svc.<clusterDomain>`，本例为 `doh-proxy.default.svc.cluster.local`。
+Chart 使用仓库自带的 RFC 8484 服务，提供集群内 HTTPS ClusterIP Service，端口 `443` 转到容器的 `8443`。Service Host 格式为 `<release>.<namespace>.svc.<clusterDomain>`，本例为 `doh-proxy.default.svc.cluster.local`。
 
-通过 Helm 的 `-f` 传入需要覆盖的 values。`upstream` 默认是 `https://dns.alidns.com/dns-query`，接受一个上游地址。`clusterDomain` 默认是 `cluster.local`，填写集群的实际 DNS 后缀以生成匹配的证书域名。`tls.existingSecret` 默认是空字符串，Chart 首次安装为 Service 生成自签名 TLS 证书，升级时复用同名 Secret。网关启用上游证书校验时，可通过 `tls.existingSecret` 引用同命名空间中包含 `tls.crt` 和 `tls.key` 的 TLS Secret，确保证书匹配 Service Host 且信任链受网关信任。切换集群 DNS 后缀时也检查现有证书的 SAN。 [Chart values](../../doh-proxy/chart/values.yaml) · [TLS 模板](../../doh-proxy/chart/templates/tls-secret.yaml)
+通过 Helm 的 `-f` 传入需要覆盖的 values。`dnsUpstream` 默认是 `223.5.5.5:53`，接受支持 TCP DNS 的 `host:port`。`clusterDomain` 默认是 `cluster.local`，填写集群的实际 DNS 后缀以生成匹配的证书域名。`tls.existingSecret` 默认是空字符串，Chart 首次安装为 Service 生成自签名 TLS 证书，升级时复用同名 Secret。网关启用上游证书校验时，可通过 `tls.existingSecret` 引用同命名空间中包含 `tls.crt` 和 `tls.key` 的 TLS Secret，确保证书匹配 Service Host 且信任链受网关信任。切换集群 DNS 后缀时也检查现有证书的 SAN。 [Chart values](../../doh-proxy/chart/values.yaml) · [TLS 模板](../../doh-proxy/chart/templates/tls-secret.yaml)
 
 ## 配置公共 DNS 服务
 
@@ -57,7 +57,7 @@ dig -r @127.0.0.1 -p 8443 +https-get=/dns-query baiduspider-116-179-37-169.crawl
 ## 排查常见问题
 
 - **页面报 Host 无效或保存失败**。检查是否只填 Host，以及 Redis 服务地址是否已填。McpBridge 读取或保存返回 `403` 时检查面板的 Kubernetes 代理、YAML 接口及 `default` 命名空间的资源权限。若提示「DoH 上游已同步，插件配置保存失败」，重试保存并核对插件的两个全局字段。
-- **代理不可用或返回错误**。检查 Deployment、Service 端点和代理日志。TLS 握手失败时检查 SNI、证书 SAN、有效期和信任链。HTTP 非 `200` 时核对 `/dns-query` 和 RFC 8484 二进制 GET 支持。HTTP `200` 还需检查 DNS 状态和应答，`SERVFAIL` 时检查代理到 `upstream` 的连通性。
+- **代理不可用或返回错误**。检查 Deployment、Service 端点和代理日志。TLS 握手失败时检查 SNI、证书 SAN、有效期和信任链。HTTP 非 `200` 时核对 `/dns-query` 和 RFC 8484 二进制 GET 支持。HTTP `200` 还需检查 DNS 状态和应答，`SERVFAIL` 时检查代理到 `dnsUpstream` 的 TCP 连通性。
 - **端口转发正常但 CC 采集失败**。从网关检查是否存在 `outbound|443||doh.dns`，并核对网关到 Service 的 DNS 解析、443 连通性和 TLS。下面的命令沿用仓库的网关示例，按实际网关命名空间和 Deployment 调整，要求网关容器有 `curl`、本地有 `jq`。 [网关 Cluster 检查](../../DOH.md)
 
   ```sh
